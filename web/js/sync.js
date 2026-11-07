@@ -321,6 +321,14 @@
     if (g.pending.indexOf(game.id) < 0) g.pending.push(game.id);
     P.save();
   };
+  /** Partidas jugadas sin grupo (de antes de unirse o con «Sin grupo») que se pueden subir. */
+  P.looseGames = () => st.games.filter((x) => !x.group && x.status !== E.ACTIVE);
+  /** Pasa partidas sin grupo al grupo y las sube. */
+  P.shareGames = async (g, games) => {
+    for (const x of games) { x.group = g.id; P.markGame(x); }
+    P.save();
+    return P.syncGroup(g);
+  };
   P.markDeleted = (game) => {
     const g = game && game.group && P.groupById(game.group);
     if (!g) return;

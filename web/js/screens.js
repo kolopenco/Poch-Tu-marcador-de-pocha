@@ -112,6 +112,7 @@
         if (!c.children.length) c.appendChild(h('div', { class: 'muted' }, 'Sin adjudicatario registrado.'));
         body.appendChild(c);
       }
+      groupBox(g, body);
       body.appendChild(h('div', { class: 'row', style: { marginTop: '10px' } },
         h('div', { class: 'grow' }, P.secondary('Revisar rondas', '#FFC83A', () => P.push(P.GameScreen(g, true, 0)), 'edit')),
         h('div', null, P.secondary('Eliminar', '#FF6A5C', () => P.confirm('Eliminar partida', 'Se borrará del historial y dejará de contar en las estadísticas. No se puede deshacer.', 'Eliminar', true, () => {
@@ -119,6 +120,24 @@
           st.games = st.games.filter((x) => x !== g); P.save(); P.pop(); P.toast('Partida eliminada');
           P.syncQuiet(false);
         }), 'trash'))));
+    }
+
+    // Grupo de la partida: si no tiene, se puede compartir con uno de mis grupos
+    function groupBox(g, body) {
+      const gs = st.groups || [];
+      if (!gs.length || g.status === E.ACTIVE) return;
+      const grp = g.group && P.groupById(g.group);
+      if (grp) {
+        body.appendChild(h('div', { class: 'banner', style: { marginTop: '12px' } }, P.icon('people', 'var(--blue-text)', 20),
+          h('div', { class: 'grow', style: { fontWeight: '500' } }, 'Compartida con el grupo «' + grp.name + '»')));
+        return;
+      }
+      const go = (grp2) => P.confirm('Compartir con «' + grp2.name + '»', 'La partida se subirá al grupo y la verán todos. Si otra persona ya apuntó esta misma partida, saldrá dos veces (podéis borrar una).', 'Compartir', false, async () => {
+        try { await P.shareGames(grp2, [g]); P.refresh(); P.toast('Partida compartida con el grupo'); }
+        catch (e) { P.refresh(); P.info('No se pudo subir', P.syncError(e) + '\n\nSe volverá a intentar al sincronizar.'); }
+      });
+      body.appendChild(h('div', { style: { marginTop: '12px' } }, P.secondary('Compartir con el grupo', '#4AA0FF',
+        () => gs.length === 1 ? go(gs[0]) : P.menu(gs.map((x) => ({ icon: 'people', color: '#4AA0FF', label: x.name, run: () => go(x) }))), 'people')));
     }
 
     function rounds(g, body) {

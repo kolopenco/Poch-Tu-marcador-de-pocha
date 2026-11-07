@@ -1,5 +1,8 @@
 # Novedades
 
+## 1.2.3 (Android) · 1.2.5 (web)
+- **Compartir con el grupo** las partidas que no tienen grupo (las de antes de unirte o jugadas con «Sin grupo»): de una en una desde el detalle de la partida, o todas a la vez con «Subir mis partidas anteriores» en el grupo.
+
 ## 1.2.3 (Android) · 1.2.4 (web)
 - Unirse a un grupo: **solo cuentas como miembro cuando confirmas quién eres**. Si sales de «¿Quién eres tú?» sin confirmar, no se queda nada en el grupo; si vuelves a abrir la invitación se reaprovecha la misma entrada.
 - Arreglado: al elegirte de la lista de jugadores del grupo, tu nombre se quedaba vacío y el creador te veía como «Sin nombre». Al actualizar, cada móvil vuelve a apuntar su nombre solo.

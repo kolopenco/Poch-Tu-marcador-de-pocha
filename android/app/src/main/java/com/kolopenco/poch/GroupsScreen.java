@@ -21,6 +21,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.kolopenco.poch.Model.Game;
 import com.kolopenco.poch.Model.Group;
 import com.kolopenco.poch.Model.Player;
 
@@ -571,6 +572,18 @@ class GroupDetail extends Screen {
         body.addView(Ui.space(10));
         LinearLayout sync = Ui.iconTextButton(Ico.SYNC, syncing ? "Sincronizando…" : "Sincronizar ahora", Theme.BLUE_TEXT, () -> syncNow(g));
         body.addView(sync, lp(MW, WC));
+        final List<Game> loose = Sync.looseGames(a);
+        if (!loose.isEmpty()) {
+            body.addView(Ui.space(10));
+            body.addView(Ui.iconTextButton(Ico.UPLOAD, "Subir mis partidas anteriores (" + loose.size() + ")", Theme.BLUE_TEXT, () -> a.confirm("Subir partidas al grupo",
+                    "Tienes " + Ui.plural(loose.size(), "partida", "partidas") + " sin grupo (de antes de unirte o jugadas con «Sin grupo»). Se subirán a «" + g.name + "» y las verán todos.\n\n"
+                            + "Si otra persona ya apuntó alguna de esas partidas, saldrá dos veces (podéis borrar una). También puedes compartirlas de una en una desde el Historial.",
+                    "Subir", false, () -> {
+                        Sync.shareGames(a, g, loose, r -> { a.refresh(); a.toast(Ui.plural(loose.size(), "partida subida", "partidas subidas") + " al grupo"); },
+                                err -> { a.refresh(); a.info("No se pudieron subir", err + "\n\nSe volverá a intentar al sincronizar."); });
+                        a.refresh();
+                    })), lp(MW, WC));
+        }
 
         body.addView(Ui.section("Jugadores del grupo"));
         List<Player> gps = new ArrayList<>();

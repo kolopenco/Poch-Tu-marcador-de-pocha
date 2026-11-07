@@ -16,6 +16,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.kolopenco.poch.Model.Game;
+import com.kolopenco.poch.Model.Group;
 import com.kolopenco.poch.Model.Res;
 import com.kolopenco.poch.Model.Revision;
 import com.kolopenco.poch.Model.Round;
@@ -250,6 +251,7 @@ class HistoryDetail extends Screen {
             body.addView(c, Ui.cardLp());
         }
 
+        groupBox(g, body);
         body.addView(Ui.space(10));
         LinearLayout acts = Ui.h();
         acts.addView(Ui.iconTextButton(Ico.EDIT, "Revisar rondas", Theme.YELLOW,
@@ -259,6 +261,40 @@ class HistoryDetail extends Screen {
         p.leftMargin = dp(10);
         acts.addView(del, p);
         body.addView(acts);
+    }
+
+    /** Grupo de la partida: si no tiene, se puede compartir con uno de mis grupos. */
+    private void groupBox(Game g, LinearLayout body) {
+        if (st.groups.isEmpty() || Model.ACTIVE.equals(g.status)) return;
+        Group grp = g.group == null ? null : st.group(g.group);
+        body.addView(Ui.space(12));
+        if (grp != null) {
+            LinearLayout c = Ui.card();
+            LinearLayout row = Ui.h();
+            row.addView(Ui.icon(Ico.PEOPLE, Theme.BLUE_TEXT, 20));
+            TextView t = Ui.tv("Compartida con el grupo «" + grp.name + "»", 15, Theme.TEXT, Theme.MED);
+            t.setPadding(dp(12), 0, 0, 0);
+            row.addView(t, lp(0, WC, 1));
+            c.addView(row);
+            body.addView(c, Ui.cardLp());
+            return;
+        }
+        body.addView(Ui.iconTextButton(Ico.PEOPLE, "Compartir con el grupo", Theme.BLUE_TEXT, () -> {
+            if (st.groups.size() == 1) { share(g, st.groups.get(0)); return; }
+            LinearLayout box = a.menuPanel();
+            for (Group x : st.groups) a.menuItem(box, Ico.PEOPLE, Theme.BLUE_TEXT, x.name, null, true, () -> share(g, x));
+        }), lp(MW, WC));
+    }
+
+    private void share(Game g, Group grp) {
+        a.confirm("Compartir con «" + grp.name + "»", "La partida se subirá al grupo y la verán todos. Si otra persona ya apuntó esta misma partida, saldrá dos veces (podéis borrar una).",
+                "Compartir", false, () -> {
+                    List<Game> one = new ArrayList<>();
+                    one.add(g);
+                    Sync.shareGames(a, grp, one, r -> { a.refresh(); a.toast("Partida compartida con el grupo"); },
+                            err -> { a.refresh(); a.info("No se pudo subir", err + "\n\nSe volverá a intentar al sincronizar."); });
+                    a.refresh();
+                });
     }
 
     private void delete(Game g) {

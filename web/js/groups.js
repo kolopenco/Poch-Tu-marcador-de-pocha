@@ -251,6 +251,16 @@
         try { const r = await P.syncGroup(g); P.refresh(); P.toast(r.newGames + r.updatedGames ? P.plural(r.newGames + r.updatedGames, 'partida nueva', 'partidas nuevas') : 'Todo al día'); }
         catch (e) { P.info('No se pudo sincronizar', P.syncError(e)); }
       }, 'sync'));
+      const loose = P.looseGames();
+      if (loose.length) {
+        body.appendChild(h('div', { style: { height: '10px' } }));
+        body.appendChild(P.secondary('Subir mis partidas anteriores (' + loose.length + ')', '#4AA0FF', () => P.confirm('Subir partidas al grupo',
+          'Tienes ' + P.plural(loose.length, 'partida', 'partidas') + ' sin grupo (de antes de unirte o jugadas con «Sin grupo»). Se subirán a «' + g.name + '» y las verán todos.\n\nSi otra persona ya apuntó alguna de esas partidas, saldrá dos veces (podéis borrar una). También puedes compartirlas de una en una desde el Historial.',
+          'Subir', false, async () => {
+            try { await P.shareGames(g, loose); P.refresh(); P.toast(P.plural(loose.length, 'partida subida', 'partidas subidas') + ' al grupo'); }
+            catch (e) { P.refresh(); P.info('No se pudieron subir', P.syncError(e) + '\n\nSe volverá a intentar al sincronizar.'); }
+          }), 'upload'));
+      }
       body.appendChild(P.section('Jugadores del grupo'));
       const inG = [], outG = [];
       for (const p of P.sorted()) (P.groupsOf(p.id).indexOf(g) >= 0 ? inG : outG).push(p);

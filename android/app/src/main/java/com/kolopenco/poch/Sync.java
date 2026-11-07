@@ -77,6 +77,23 @@ final class Sync {
         quiet(a, false);
     }
 
+    /** Partidas jugadas sin grupo (de antes de unirse o con «Sin grupo») que se pueden subir. */
+    static List<Game> looseGames(MainActivity a) {
+        List<Game> out = new ArrayList<>();
+        for (Game g : a.store.gamesByDate()) if (g.group == null && !Model.ACTIVE.equals(g.status)) out.add(g);
+        return out;
+    }
+
+    /** Pasa partidas sin grupo al grupo y las sube. */
+    static void shareGames(MainActivity a, Group grp, List<Game> games, Done<Cloud.SyncResult> ok, Done<String> fail) {
+        for (Game x : games) {
+            x.group = grp.id;
+            a.store.saveGame(x);
+            Cloud.markGame(host(a), x);
+        }
+        run(a, () -> Cloud.syncGroup(host(a), grp), ok, fail);
+    }
+
     static void deleted(MainActivity a, Game g) {
         if (g.group == null) return;
         Cloud.markDeleted(host(a), g);

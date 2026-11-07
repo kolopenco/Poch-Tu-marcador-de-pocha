@@ -80,6 +80,7 @@ Al unirse, cada uno **tiene que decir quién es** (elegirse en la lista o escrib
 - **Al abrir la app** se bajan las partidas nuevas del grupo.
 - **Al cerrar una partida** (o al corregirla o borrarla después) se sube.
 - La partida **en curso no se comparte**: solo se sube cuando se cierra.
+- Las partidas **sin grupo** (de antes de unirte o jugadas con «Sin grupo») no se suben solas. Para compartirlas: en el **Historial**, abre la partida y pulsa **Compartir con el grupo**; o en el grupo, **Subir mis partidas anteriores** para subirlas todas.
 - Al empezar una partida se elige el **grupo** con el que se compartirá (o «Sin grupo»).
 - Un móvil puede estar en **varios grupos**.
 
