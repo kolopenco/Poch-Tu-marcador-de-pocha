@@ -1,5 +1,11 @@
 # Novedades
 
+## 1.2.4 (Android) · 1.2.6 (web)
+- Arreglado: si Google fallaba un momento (un error del servidor, no la falta de conexión), el móvil creaba otra identidad en el grupo; el creador podía perder su papel y aparecían móviles repetidos. Ahora espera y lo vuelve a intentar con la misma.
+- Web: una partida cerrada justo mientras se estaba subiendo otra al grupo podía quedarse sin subir. Ahora se sube en la siguiente sincronización.
+- Web: si alguien cambia el nombre o el color de un jugador del grupo, se actualiza también en las partidas ya guardadas (como en Android).
+- Web: el aviso de novedades distingue partidas nuevas de partidas corregidas.
+
 ## 1.2.3 (Android) · 1.2.5 (web)
 - **Compartir con el grupo** las partidas que no tienen grupo (las de antes de unirte o jugadas con «Sin grupo»): de una en una desde el detalle de la partida, o todas a la vez con «Subir mis partidas anteriores» en el grupo.
 

@@ -116,7 +116,11 @@
         g.refresh = r.refresh_token; g.uid = r.user_id;
         tokens[g.id] = { idToken: r.id_token, exp: Date.now() + (Number(r.expires_in || 3600) - 120) * 1000 };
         return r.id_token;
-      } catch (e) { if (e.offline) throw e; /* identidad perdida: se crea otra y se vuelve a entrar con la clave */ }
+      } catch (e) {
+        // Solo si Google dice que la identidad ya no vale se crea otra; un fallo pasajero (500, 503, 429…)
+        // no puede hacer perder la identidad ni el papel de creador.
+        if (e.offline || !(e.status >= 400 && e.status < 500 && e.status !== 429)) throw e;
+      }
     }
     await signUp(g);
     await writeMember(g);
@@ -366,7 +370,17 @@
     try { return await running; } finally { running = null; }
   };
 
-  P.syncGroup = async (g) => {
+  const locks = {};
+  /** Sincroniza un grupo. Si ya se está sincronizando, espera a que acabe y vuelve a empezar. */
+  P.syncGroup = (g) => {
+    const prev = locks[g.id] || Promise.resolve();
+    const run = prev.catch(() => {}).then(() => syncOne(g));
+    locks[g.id] = run;
+    run.finally(() => { if (locks[g.id] === run) delete locks[g.id]; }).catch(() => {});
+    return run;
+  };
+
+  async function syncOne(g) {
     const res = { newGames: 0, updatedGames: 0, players: 0, uploaded: 0 };
     // 1) Bajar jugadores nuevos o cambiados
     const pd = await query(g, 'players', g.lastPlayers);
@@ -380,7 +394,10 @@
       const lid = localId(g, rp.id);
       const lp = P.player(lid);
       if (!lp) { st.players.push({ id: lid, name: uniqueName(rp.name), color: rp.color, created: rp.created || Date.now() }); res.players++; }
-      else if (lid === rp.id && (rp.updated || 0) > (lp.updated || 0)) { lp.name = rp.name; lp.color = rp.color; lp.updated = rp.updated; }
+      else if (lid === rp.id && (rp.updated || 0) > (lp.updated || 0)) {
+        lp.name = rp.name; lp.color = rp.color; lp.updated = rp.updated;
+        for (const x of st.games) if (x.order.indexOf(lp.id) >= 0) { x.names[lp.id] = lp.name; x.colors[lp.id] = lp.color; }
+      }
     }
     // 2) Bajar partidas nuevas o cambiadas
     const gd = await query(g, 'games', g.lastGames);
@@ -404,6 +421,7 @@
     const inv = inverse(g);
     const writes = [];
     const playersToPush = new Set(g.dirtyPlayers || []);
+    const sentGames = [], sentDeleted = (g.deleted || []).slice(), sentPlayers = [];
     for (const id of g.pending) {
       const game = st.games.find((x) => x.id === id);
       if (game) for (const pid of game.order) if (!g.roster[inv[pid] || pid]) playersToPush.add(pid);
@@ -414,10 +432,13 @@
       const rid = inv[pid] || pid;
       writes.push(upd(docPath(g, 'players/' + rid), { json: strF(JSON.stringify({ id: rid, name: p.name, color: p.color, created: p.created || 0, updated: p.updated || 0 })) }));
       g.roster[rid] = true;
+      sentPlayers.push(pid);
     }
     for (const id of g.pending) {
       const game = st.games.find((x) => x.id === id);
-      if (!game || game.status === E.ACTIVE) continue;
+      if (!game) { sentGames.push(id); continue; }
+      if (game.status === E.ACTIVE) continue;            // se subirá al cerrarla
+      sentGames.push(id);
       const out = E.clean(E.remapGame(game, inv, {}));
       delete out.group;
       // El nombre que ven los demás es el del jugador en el grupo
@@ -426,15 +447,16 @@
     }
     for (const id of g.deleted || []) writes.push(upd(docPath(g, 'games/' + id), { json: strF(''), by: strF(g.uid || ''), deleted: { booleanValue: true } }));
     if (writes.length) await commit(g, writes);
-    g.pending = [];
-    g.deleted = [];
-    g.dirtyPlayers = [];
+    // Solo se quita lo que se ha subido: lo que se marque mientras tanto se sube la próxima vez
+    g.pending = g.pending.filter((x) => sentGames.indexOf(x) < 0);
+    g.deleted = (g.deleted || []).filter((x) => sentDeleted.indexOf(x) < 0);
+    g.dirtyPlayers = (g.dirtyPlayers || []).filter((x) => sentPlayers.indexOf(x) < 0);
     g.lastSync = Date.now();
     // Una vez: vuelve a apuntar el nombre de este móvil en el grupo (antes podía quedar vacío)
     if (g.memberV !== 2 && g.me && P.player(g.me)) { try { await writeMember(g); g.memberV = 2; } catch (e) { /* otra vez será */ } }
     P.save();
     return res;
-  };
+  }
 
   function uniqueName(name) {
     let n = name, k = 2;
@@ -447,7 +469,13 @@
     if (!(st.groups || []).length) return;
     const r = await P.syncAll();
     const news = r.newGames + r.updatedGames;
-    if (news || r.players) { P.refresh(); P.toast(news ? 'Grupo: ' + P.plural(news, 'partida nueva', 'partidas nuevas') : 'Grupo actualizado'); }
+    if (news || r.players) {
+      P.refresh();
+      const parts = [];
+      if (r.newGames) parts.push(P.plural(r.newGames, 'partida nueva', 'partidas nuevas'));
+      if (r.updatedGames) parts.push(P.plural(r.updatedGames, 'partida actualizada', 'partidas actualizadas'));
+      P.toast(parts.length ? 'Grupo: ' + parts.join(' · ') : 'Grupo actualizado');
+    }
     else if (announce && r.uploaded) P.toast('Partida subida al grupo');
     const err = r.errors.find((x) => !x.error.offline);
     if (err && announce) P.toast('No se pudo sincronizar «' + err.group.name + '»');

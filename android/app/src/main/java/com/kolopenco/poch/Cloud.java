@@ -262,8 +262,9 @@ final class Cloud {
                 TOKENS.put(g, new String[]{r.optString("id_token"), String.valueOf(System.currentTimeMillis() + (r.optLong("expires_in", 3600) - 120) * 1000)});
                 return r.optString("id_token");
             } catch (CloudException e) {
-                if (e.offline) throw e;
-                // identidad perdida: se crea otra y se vuelve a entrar con la clave del grupo
+                // Solo si Google dice que la identidad ya no vale se crea otra; un fallo pasajero (500, 503, 429…)
+                // no puede hacer perder la identidad ni el papel de creador.
+                if (e.offline || e.status < 400 || e.status >= 500 || e.status == 429) throw e;
             }
         }
         signUp(g);
