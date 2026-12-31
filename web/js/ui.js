@@ -173,7 +173,7 @@
     layers().appendChild(l);
     return l;
   }
-  P.closeOverlay = () => { const o = layers(); if (o.lastChild) o.removeChild(o.lastChild); };
+  P.closeOverlay = () => { const o = layers(); if (o.lastChild) o.removeChild(o.lastChild); if (P.onIdle) setTimeout(P.onIdle, 0); };
   P.closeAll = () => { layers().innerHTML = ''; };
   P.hasOverlay = () => layers().children.length > 0;
 
@@ -266,22 +266,96 @@
     players: [], profiles: [], defaultProfile: 'clasica', games: [], activeGame: null,
     statsSel: [], statsCmp: [], lastBackup: 0, prevData: null, prevTime: 0, groups: [], lastGroup: null,
   };
+  const EMPTY = JSON.stringify(st);
+  const BAD = 'poch.danado.';
+  let lastRaw = null;                 // lo último que esta pestaña leyó o escribió
+  const setObj = P.setObj = (o, n) => { for (const k of Object.keys(o)) delete o[k]; return Object.assign(o, n); };
+
+  /** Lee el texto guardado y lo deja completo. Lanza un error si está dañado. */
+  function readState(raw) {
+    const o = Object.assign(JSON.parse(EMPTY), raw ? JSON.parse(raw) : null);
+    for (const k of ['players', 'profiles', 'games', 'groups', 'statsSel', 'statsCmp']) if (!Array.isArray(o[k])) o[k] = [];
+    o.players = o.players.filter((p) => p && p.id);
+    o.profiles = o.profiles.filter(Boolean).map(Engine.normRules);
+    if (!o.profiles.length) o.profiles.push(Engine.defaultRules());
+    if (!o.profiles.some((r) => r.id === o.defaultProfile)) o.defaultProfile = o.profiles[0].id;
+    o.games = o.games.filter((g) => g && g.id).map(Engine.normGame);
+    for (const g of o.groups) for (const k of ['pending', 'deleted', 'dirtyPlayers']) if (!Array.isArray(g[k])) g[k] = [];
+    const a = o.games.find((g) => g.id === o.activeGame);
+    if (!a || a.status !== Engine.ACTIVE) o.activeGame = null;
+    return o;
+  }
   P.load = () => {
-    try {
-      const o = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (o) Object.assign(st, o);
-    } catch (e) { /* datos dañados: se empieza de cero */ }
-    st.profiles = (st.profiles || []).map(Engine.normRules);
-    if (!st.profiles.length) st.profiles.push(Engine.defaultRules());
-    if (!st.profiles.some((r) => r.id === st.defaultProfile)) st.defaultProfile = st.profiles[0].id;
-    st.games = (st.games || []).map(Engine.normGame);
-    const a = st.games.find((g) => g.id === st.activeGame);
-    if (!a || a.status !== Engine.ACTIVE) st.activeGame = null;
+    const raw = localStorage.getItem(KEY);
+    let o, aside = false;
+    try { o = readState(raw); }
+    catch (e) {
+      // Datos dañados: no se machacan, se apartan para poder recuperarlos
+      P.damaged = raw;
+      try { localStorage.setItem(BAD + Date.now(), raw); aside = true; } catch (e2) { /* sin sitio: queda la opción de guardarlo en un archivo */ }
+      o = readState(null);
+    }
+    Object.assign(st, o);
+    lastRaw = raw;
+    if (aside) P.save();
+  };
+  /** Datos dañados que se apartaron (null si no hay). */
+  P.damagedData = () => {
+    if (P.damaged) return P.damaged;
+    try { const k = Object.keys(localStorage).filter((x) => x.startsWith(BAD)).sort().pop(); return k ? localStorage.getItem(k) : null; } catch (e) { return null; }
+  };
+
+  // ---- La web puede estar abierta en dos pestañas: cada una recoge lo que guarda la otra ----
+
+  const canon = (x) => {
+    if (Array.isArray(x)) return '[' + x.map(canon).join(',') + ']';
+    if (x && typeof x === 'object') return '{' + Object.keys(x).filter((k) => x[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + canon(x[k])).join(',') + '}';
+    return JSON.stringify(x === undefined ? null : x);
+  };
+  const LISTS = ['players', 'profiles', 'games', 'groups'];
+
+  function mergeGroup(o, b, t) {
+    for (const k of new Set(Object.keys(o).concat(Object.keys(t)))) {
+      if (['pending', 'deleted', 'dirtyPlayers'].indexOf(k) >= 0) {
+        const oo = o[k] || [], bb = (b && b[k]) || [], tt = t[k] || [];
+        o[k] = tt.filter((x) => bb.indexOf(x) < 0 || oo.indexOf(x) >= 0).concat(oo.filter((x) => bb.indexOf(x) < 0 && tt.indexOf(x) < 0));
+      } else if (canon(o[k]) === canon(b && b[k])) { if (t[k] === undefined) delete o[k]; else o[k] = t[k]; }
+    }
+  }
+  /** Junta lo que ha guardado otra pestaña con lo de esta: gana quien haya cambiado cada cosa. */
+  function absorb(raw) {
+    let t, b;
+    try { t = readState(raw); b = readState(lastRaw); } catch (e) { return false; }
+    for (const L of LISTS) {
+      const by = (l) => new Map(l.map((x) => [x.id, x])), O = by(st[L]), B = by(b[L]), T = by(t[L]), out = [];
+      const norm = L === 'games' ? Engine.normGame : (x) => x;
+      for (const x of t[L]) {
+        const o = O.get(x.id), base = B.get(x.id);
+        if (!o) { if (!base || canon(base) !== canon(x)) out.push(x); continue; }   // lo borré yo, o es nuevo
+        const mine = !base || canon(norm(o)) !== canon(base), theirs = !base || canon(x) !== canon(base);
+        if (!mine) setObj(o, x);
+        else if (theirs) { if (L === 'groups') mergeGroup(o, base, x); else if (L === 'games' && (x.updated || 0) > (o.updated || 0)) setObj(o, x); }
+        out.push(o);
+      }
+      for (const o of st[L]) if (!T.has(o.id)) { const base = B.get(o.id); if (!base || canon(norm(o)) !== canon(base)) out.push(o); }
+      st[L] = out;
+    }
+    for (const k of Object.keys(t)) if (LISTS.indexOf(k) < 0 && canon(st[k]) === canon(b[k])) st[k] = t[k];
+    lastRaw = raw;
+    return true;
+  }
+  /** Recoge lo que haya guardado otra pestaña. Devuelve true si había algo nuevo. */
+  P.catchUp = () => {
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { return false; }
+    return !!raw && raw !== lastRaw && absorb(raw);
   };
   P.save = () => {
-    try { localStorage.setItem(KEY, JSON.stringify(st)); }
+    P.catchUp();
+    try { const s = JSON.stringify(st); localStorage.setItem(KEY, s); lastRaw = s; }
     catch (e) { P.toast('No se pudo guardar: el móvil no deja más espacio'); }
   };
+  window.addEventListener('storage', (e) => { if (e.key === KEY && P.catchUp() && P.refreshIfIdle) P.refreshIfIdle(true); });
   P.player = (id) => st.players.find((p) => p.id === id);
   P.game = (id) => st.games.find((g) => g.id === id);
   P.active = () => st.activeGame ? P.game(st.activeGame) : null;
@@ -294,11 +368,14 @@
   P.snapshot = () => ({ players: st.players, profiles: st.profiles, defaultProfile: st.defaultProfile, games: st.games, activeGame: st.activeGame, statsSel: st.statsSel, groups: st.groups || [] });
   P.replaceAll = (d, keepPrev) => {
     if (keepPrev) { st.prevData = Engine.buildBackup(P.snapshot(), P.VERSION, Date.now()); st.prevTime = Date.now(); }
+    P.catchUp();
     st.players = d.players; st.profiles = d.profiles; st.defaultProfile = d.defaultProfile;
     st.games = d.games; st.activeGame = d.activeGame || null; st.statsSel = d.statsSel || [];
     st.statsCmp = st.statsCmp.filter((id) => P.player(id));
-    if (d.groups) st.groups = d.groups;      // copia antigua (sin grupos): se conservan los actuales
-    else d.groups = st.groups || [];
+    // Copia antigua (sin grupos): se conservan los actuales. En los dos casos se vuelve a bajar el grupo entero:
+    // las marcas de «ya bajado» no corresponden a los datos de la copia.
+    st.groups = (d.groups || st.groups || []).map((g) => Object.assign({}, g, { lastPlayers: null, lastGames: null }));
+    d.groups = st.groups;
     P.save();
     // Verificación: lo guardado coincide con lo que se quería guardar
     const saved = JSON.parse(localStorage.getItem(KEY) || '{}');

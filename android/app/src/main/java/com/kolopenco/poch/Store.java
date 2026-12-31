@@ -39,7 +39,15 @@ final class Store {
 
     private static final Random RND = new Random();
 
-    Store(Context c) {
+    private static Store shared;
+
+    /** Un solo almacén mientras la app esté viva: si la pantalla se cierra y se abre a mitad de una sincronización, no hay dos copias de los datos. */
+    static synchronized Store get(Context c) {
+        if (shared == null) shared = new Store(c.getApplicationContext());
+        return shared;
+    }
+
+    private Store(Context c) {
         sp = c.getSharedPreferences("poch", Context.MODE_PRIVATE);
         load();
     }
@@ -371,15 +379,21 @@ final class Store {
         JSONArray sel = new JSONArray();
         for (String s : d.statsSel) sel.put(s);
         e.putString("stats_sel", sel.toString());
-        if (d.groups != null) {
-            // Copia con grupos: se restauran tal cual (identidad incluida). Copia antigua: se conservan los actuales.
-            JSONArray gs = new JSONArray();
-            for (Model.Group g : d.groups) gs.put(Json.group(g));
-            e.putString("groups", gs.toString());
+        // Copia con grupos: se restauran (identidad incluida). Copia antigua: se conservan los actuales.
+        // En los dos casos se vuelve a bajar el grupo entero: las marcas de «ya bajado» no corresponden a los datos de la copia.
+        List<Model.Group> restored = new ArrayList<>();
+        JSONArray gs = new JSONArray();
+        for (Model.Group g : d.groups != null ? d.groups : groups) {
+            Model.Group n = Json.group(Json.group(g));
+            n.lastPlayers = null;
+            n.lastGames = null;
+            restored.add(n);
+            gs.put(Json.group(n));
         }
+        d.groups = restored;
+        e.putString("groups", gs.toString());
         boolean ok = e.commit();
         load();
-        if (d.groups == null) d.groups = new ArrayList<>(groups);
         // Verificación: lo leído debe coincidir exactamente con la copia
         String want = Backup.build(d, "", 0).toString();
         String got = Backup.build(snapshot(), "", 0).toString();

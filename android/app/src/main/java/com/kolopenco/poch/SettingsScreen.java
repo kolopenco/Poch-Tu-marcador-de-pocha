@@ -590,6 +590,9 @@ class MergeScreen extends Screen {
             body.addView(row, lpm(MW, WC, 0, 0, 0, 8));
         }
         if (in.players.isEmpty()) body.addView(Ui.tv("La copia no tiene jugadores.", 14, Theme.MUTED, Theme.REG));
+        boolean foreign = false;
+        if (in.groups != null) for (Model.Group g : in.groups) if (st.group(g.id) == null) foreign = true;
+        if (foreign) body.addView(GroupsScreen.note("Los grupos de juego de la copia no se mezclan: para entrar en un grupo usa su invitación. Si la copia es tuya y quieres recuperar el grupo, usa «Sustituir todo»."));
 
         ScrollView sv = a.screenScroll(body);
         scroll = sv;
@@ -647,7 +650,6 @@ class MergeScreen extends Screen {
             sb.append("\u2022 ").append(Ui.plural(r.newPlayers, "jugador nuevo", "jugadores nuevos")).append(", ")
                     .append(r.mergedPlayers).append(" unidos con los tuyos");
             if (r.newProfiles > 0) sb.append("\n\u2022 ").append(Ui.plural(r.newProfiles, "perfil de reglas nuevo", "perfiles de reglas nuevos"));
-            if (r.newGroups > 0) sb.append("\n\u2022 ").append(Ui.plural(r.newGroups, "grupo de juego", "grupos de juego"));
             if (!ok) sb.append("\n\nLa comprobación final no coincide del todo. Si ves algo raro, usa «Recuperar datos anteriores» en Copias de seguridad.");
             else sb.append("\n\nSi algo no te convence, en Copias de seguridad puedes «Recuperar datos anteriores».");
             a.info("Copia mezclada", sb.toString());

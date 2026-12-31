@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
         Ui.a = this;
         Theme.D = getResources().getDisplayMetrics().density;
         loadFonts();
-        store = new Store(this);
+        store = Store.get(this);
 
         Window w = getWindow();
         w.setStatusBarColor(Color.TRANSPARENT);
@@ -150,6 +150,13 @@ public class MainActivity extends Activity {
         if (overlays.getChildCount() > 0) return;
         Screen s = current();
         if (s != null && s.liveRefresh()) show();
+    }
+
+    /** El grupo ya no deja entrar a este móvil: se avisa una vez. */
+    void accessLost(String group) {
+        if (overlays.getChildCount() > 0) { toast("Ya no tienes acceso a «" + group + "»"); return; }
+        info("Ya no estás en el grupo", "Este móvil ya no tiene acceso a «" + group + "». Puede que el creador lo haya quitado."
+                + "\n\nTus partidas siguen aquí. Para volver, pide una invitación nueva y pulsa «Unirse con una invitación».");
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {

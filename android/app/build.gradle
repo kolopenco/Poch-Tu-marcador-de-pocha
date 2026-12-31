@@ -10,8 +10,8 @@ android {
         applicationId 'com.kolopenco.poch'
         minSdk 24
         targetSdk 35
-        versionCode 11
-        versionName 'Beta 1.2.4'
+        versionCode 12
+        versionName 'Beta 1.2.5'
     }
 
     // La clave de firma no está en el repositorio: la compilación de GitHub la recibe por secretos.

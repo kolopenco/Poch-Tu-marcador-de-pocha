@@ -107,6 +107,8 @@
   const joining = () => { try { return JSON.parse(localStorage.getItem(JKEY) || '{}') || {}; } catch (e) { return {}; } };
   const setJoining = (id, v) => { try { const o = joining(); if (v) o[id] = v; else delete o[id]; localStorage.setItem(JKEY, JSON.stringify(o)); } catch (e) { /* da igual */ } };
 
+  const badIdentity = (e) => !e.offline && e.status >= 400 && e.status < 500 && e.status !== 429;
+
   async function token(g) {
     const t = tokens[g.id];
     if (t && t.exp > Date.now()) return t.idToken;
@@ -119,7 +121,7 @@
       } catch (e) {
         // Solo si Google dice que la identidad ya no vale se crea otra; un fallo pasajero (500, 503, 429…)
         // no puede hacer perder la identidad ni el papel de creador.
-        if (e.offline || !(e.status >= 400 && e.status < 500 && e.status !== 429)) throw e;
+        if (!badIdentity(e)) throw e;
       }
     }
     await signUp(g);
@@ -198,10 +200,11 @@
   /** Primer paso de unirse: entra con la clave y descarga jugadores y partidas del grupo (sin aplicarlos aún). */
   P.joinFetch = async (inv) => {
     const g = { id: inv.id, key: inv.key, name: inv.name, apiKey: inv.apiKey, projectId: inv.projectId, owner: false, me: null, ids: {}, roster: {}, pending: [], lastPlayers: null, lastGames: null, lastSync: 0 };
-    const prev = joining()[g.id];
+    // Si ya estuve y me quitaron, se reutiliza la misma identidad (así no salgo repetido)
+    const prev = joining()[g.id] || P.groupById(g.id);
     if (prev && prev.refresh && prev.apiKey === g.apiKey) { g.refresh = prev.refresh; delete tokens[g.id]; }
     if (g.refresh) {
-      try { await token(g); } catch (e) { if (e.offline) throw e; g.refresh = null; }
+      try { await token(g); } catch (e) { if (!badIdentity(e) && e.status !== 403) throw e; g.refresh = null; }
     }
     if (!g.refresh || !tokens[g.id]) await signUp(g);
     setJoining(g.id, { refresh: g.refresh, apiKey: g.apiKey });
@@ -241,6 +244,8 @@
       g.dirtyPlayers = [p.id];
     } else g.me = localId(g, meRemote);
     if (!meNewName && meRemote && !Object.prototype.hasOwnProperty.call(map, meRemote)) g.dirtyPlayers = [g.me];
+    const old = P.groupById(g.id);
+    if (old) { g.pending = (old.pending || []).slice(); g.deleted = (old.deleted || []).slice(); }   // volvía a entrar: no se pierde lo que faltaba por subir
     st.groups = (st.groups || []).filter((x) => x.id !== g.id).concat([g]);
     P.save();
     // Primero quién eres (ya cuentas como miembro), luego «tú» en la lista de jugadores, luego lo demás
@@ -272,7 +277,7 @@
       const tk = await token(g);
       await http('DELETE', EP.fs + '/' + docPath(g, 'members/' + g.uid), null, tk);
     } catch (e) { /* aunque falle, se sale en este móvil */ }
-    st.groups = st.groups.filter((x) => x !== g);
+    st.groups = st.groups.filter((x) => x.id !== g.id);
     for (const game of st.games) if (game.group === g.id) delete game.group;
     P.save();
   };
@@ -321,7 +326,7 @@
     if (!game || !game.group) return;
     const g = P.groupById(game.group);
     if (!g) return;
-    game.updated = Date.now();
+    game.updated = Math.max(Date.now(), (game.updated || 0) + 1);
     if (g.pending.indexOf(game.id) < 0) g.pending.push(game.id);
     P.save();
   };
@@ -341,7 +346,7 @@
     P.save();
   };
   P.markPlayer = (p) => {
-    p.updated = Date.now();
+    p.updated = Math.max(Date.now(), (p.updated || 0) + 1);
     for (const g of st.groups || []) {
       const rid = remoteId(g, p.id);
       if (g.roster[rid] || g.me === p.id) { g.dirtyPlayers = g.dirtyPlayers || []; if (g.dirtyPlayers.indexOf(p.id) < 0) g.dirtyPlayers.push(p.id); }
@@ -351,20 +356,24 @@
 
   // ------------------------------------------------------------------ sincronizar
 
-  let running = null;
+  let running = null, again = false;
   P.syncing = () => !!running;
 
   /** Sincroniza todos los grupos. Devuelve { newGames, updatedGames, players, errors[] }. */
   P.syncAll = async () => {
-    if (running) return running;
+    if (running) { again = true; return running; }      // lo que se marque mientras tanto se sube en otra vuelta
     running = (async () => {
       const tot = { newGames: 0, updatedGames: 0, players: 0, uploaded: 0, errors: [] };
-      for (const g of (st.groups || []).slice()) {
-        try {
-          const r = await P.syncGroup(g);
-          tot.newGames += r.newGames; tot.updatedGames += r.updatedGames; tot.players += r.players; tot.uploaded += r.uploaded;
-        } catch (e) { tot.errors.push({ group: g, error: e }); }
-      }
+      do {
+        again = false;
+        tot.errors = [];
+        for (const g of (st.groups || []).slice()) {
+          try {
+            const r = await P.syncGroup(g);
+            tot.newGames += r.newGames; tot.updatedGames += r.updatedGames; tot.players += r.players; tot.uploaded += r.uploaded;
+          } catch (e) { tot.errors.push({ group: g, error: e }); if (e.kicked) tot.kicked = g; }
+        }
+      } while (again);
       return tot;
     })();
     try { return await running; } finally { running = null; }
@@ -374,7 +383,12 @@
   /** Sincroniza un grupo. Si ya se está sincronizando, espera a que acabe y vuelve a empezar. */
   P.syncGroup = (g) => {
     const prev = locks[g.id] || Promise.resolve();
-    const run = prev.catch(() => {}).then(() => syncOne(g));
+    const run = prev.catch(() => {}).then(() => syncOne(g)).catch((e) => {
+      // Denegado en un grupo que ya funcionaba: este móvil ya no está dentro (se avisa una sola vez)
+      if (e.status === 403 && g.lastSync && !g.removed && P.groupById(g.id) === g) { g.removed = true; e.kicked = true; P.save(); }
+      if (e.status === 403 && g.removed) e.gone = true;
+      throw e;
+    });
     locks[g.id] = run;
     run.finally(() => { if (locks[g.id] === run) delete locks[g.id]; }).catch(() => {});
     return run;
@@ -382,8 +396,18 @@
 
   async function syncOne(g) {
     const res = { newGames: 0, updatedGames: 0, players: 0, uploaded: 0 };
-    // 1) Bajar jugadores nuevos o cambiados
+    const gone = () => P.groupById(g.id) !== g;       // ha salido del grupo o se ha restaurado una copia a mitad
+    if (gone()) return res;
+    // 0) Nombre e invitación del grupo, por si el creador los ha cambiado
+    const tk = await token(g);
+    let gdoc = null;
+    try { gdoc = fields(await http('GET', EP.fs + '/' + docPath(g), null, tk)); } catch (e) { if (e.status !== 404) throw e; }
+    if (gdoc && gdoc.name) g.name = gdoc.name;
+    if (gdoc && gdoc.key) g.key = gdoc.key;
+    // 1) Bajar jugadores y partidas nuevos o cambiados
     const pd = await query(g, 'players', g.lastPlayers);
+    const gd = await query(g, 'games', g.lastGames);
+    if (gone()) return res;
     for (const d of pd) {
       const f = fields(d);
       let rp;
@@ -399,46 +423,59 @@
         for (const x of st.games) if (x.order.indexOf(lp.id) >= 0) { x.names[lp.id] = lp.name; x.colors[lp.id] = lp.color; }
       }
     }
-    // 2) Bajar partidas nuevas o cambiadas
-    const gd = await query(g, 'games', g.lastGames);
+    // 2) Partidas: si las dos partes han cambiado, gana la corrección más reciente
     const people = {};
     for (const p of st.players) people[p.id] = p;
     for (const d of gd) {
       const f = fields(d);
       if (!g.lastGames || f.updatedAt > g.lastGames) g.lastGames = f.updatedAt;
       const id = docId(d);
-      if (g.pending.indexOf(id) >= 0) continue;               // tengo cambios propios sin subir: ganan los míos
-      const i = st.games.findIndex((x) => x.id === id);
-      if (i >= 0 && f.by && f.by === g.uid && !f.deleted) continue;   // es mi propia subida: ya la tengo
-      if (f.deleted) { if (i >= 0 && st.games[i].status !== E.ACTIVE) { st.games.splice(i, 1); res.updatedGames++; } continue; }
+      if ((g.deleted || []).indexOf(id) >= 0) continue;       // la he borrado yo: falta subir el borrado
+      const cur = P.game(id), pending = g.pending.indexOf(id) >= 0;
+      if (cur && cur.status === E.ACTIVE) continue;
+      if (f.deleted) {
+        if (!cur || (pending && Date.parse(f.updatedAt.slice(0, 23) + 'Z') < (cur.updated || 0))) continue;
+        st.games = st.games.filter((x) => x !== cur);
+        g.pending = g.pending.filter((x) => x !== id);
+        res.updatedGames++;
+        continue;
+      }
       let game;
       try { game = E.remapGame(E.normGame(JSON.parse(f.json)), g.ids || {}, people); } catch (e) { continue; }
       game.group = g.id;
-      if (i < 0) { st.games.push(game); res.newGames++; }
-      else if (st.games[i].status !== E.ACTIVE) { st.games[i] = game; res.updatedGames++; }
+      if (!cur) { st.games.push(game); addMissing(game, people); res.newGames++; continue; }
+      const theirs = game.updated || 0, mine = cur.updated || 0;
+      cur.group = g.id;
+      if (theirs > mine || (!theirs && !mine && !pending && f.by !== g.uid)) {
+        P.setObj(cur, game);                                   // el mismo objeto: lo que esté abierto en pantalla no se queda viejo
+        addMissing(cur, people);
+        g.pending = g.pending.filter((x) => x !== id);
+        res.updatedGames++;
+      } else if (theirs === mine && !pending && f.by !== g.uid) P.setObj(cur, game);   // misma hora exacta: todos se quedan con la del grupo
+      else if (theirs < mine && !pending) g.pending.push(id);  // en el grupo hay una más vieja que la mía: se vuelve a subir
     }
     // 3) Subir jugadores, partidas pendientes y borrados
     const inv = inverse(g);
     const writes = [];
     const playersToPush = new Set(g.dirtyPlayers || []);
-    const sentGames = [], sentDeleted = (g.deleted || []).slice(), sentPlayers = [];
+    const sentGames = {}, sentDeleted = (g.deleted || []).slice(), sentPlayers = {};
     for (const id of g.pending) {
       const game = st.games.find((x) => x.id === id);
       if (game) for (const pid of game.order) if (!g.roster[inv[pid] || pid]) playersToPush.add(pid);
     }
     for (const pid of playersToPush) {
       const p = P.player(pid);
-      if (!p) continue;
+      if (!p) { sentPlayers[pid] = 0; continue; }
       const rid = inv[pid] || pid;
       writes.push(upd(docPath(g, 'players/' + rid), { json: strF(JSON.stringify({ id: rid, name: p.name, color: p.color, created: p.created || 0, updated: p.updated || 0 })) }));
       g.roster[rid] = true;
-      sentPlayers.push(pid);
+      sentPlayers[pid] = p.updated || 0;
     }
     for (const id of g.pending) {
       const game = st.games.find((x) => x.id === id);
-      if (!game) { sentGames.push(id); continue; }
+      if (!game) { sentGames[id] = 0; continue; }
       if (game.status === E.ACTIVE) continue;            // se subirá al cerrarla
-      sentGames.push(id);
+      sentGames[id] = game.updated || 0;
       const out = E.clean(E.remapGame(game, inv, {}));
       delete out.group;
       // El nombre que ven los demás es el del jugador en el grupo
@@ -447,15 +484,28 @@
     }
     for (const id of g.deleted || []) writes.push(upd(docPath(g, 'games/' + id), { json: strF(''), by: strF(g.uid || ''), deleted: { booleanValue: true } }));
     if (writes.length) await commit(g, writes);
-    // Solo se quita lo que se ha subido: lo que se marque mientras tanto se sube la próxima vez
-    g.pending = g.pending.filter((x) => sentGames.indexOf(x) < 0);
+    if (gone()) return res;
+    // Solo se quita lo que se ha subido tal como está ahora: lo que haya cambiado durante la subida sigue pendiente
+    const stamp = (x) => (x && x.updated) || 0;
+    g.pending = g.pending.filter((x) => !(x in sentGames) || stamp(P.game(x)) !== sentGames[x]);
     g.deleted = (g.deleted || []).filter((x) => sentDeleted.indexOf(x) < 0);
-    g.dirtyPlayers = (g.dirtyPlayers || []).filter((x) => sentPlayers.indexOf(x) < 0);
+    g.dirtyPlayers = (g.dirtyPlayers || []).filter((x) => !(x in sentPlayers) || stamp(P.player(x)) !== sentPlayers[x]);
     g.lastSync = Date.now();
+    delete g.removed;
     // Una vez: vuelve a apuntar el nombre de este móvil en el grupo (antes podía quedar vacío)
     if (g.memberV !== 2 && g.me && P.player(g.me)) { try { await writeMember(g); g.memberV = 2; } catch (e) { /* otra vez será */ } }
     P.save();
     return res;
+  }
+
+  /** Jugadores de una partida que ya no están en la lista (se borraron en este móvil): vuelven a aparecer. */
+  function addMissing(game, people) {
+    for (const id of game.order) {
+      if (P.player(id)) continue;
+      const p = { id, name: uniqueName(game.names[id] || 'Jugador'), color: game.colors[id], created: Date.now() };
+      st.players.push(p); people[id] = p;
+      game.names[id] = p.name;
+    }
   }
 
   function uniqueName(name) {
@@ -470,7 +520,7 @@
     const r = await P.syncAll();
     const news = r.newGames + r.updatedGames;
     if (news || r.players) {
-      P.refresh();
+      P.refreshIfIdle();
       const parts = [];
       if (r.newGames) parts.push(P.plural(r.newGames, 'partida nueva', 'partidas nuevas'));
       if (r.updatedGames) parts.push(P.plural(r.updatedGames, 'partida actualizada', 'partidas actualizadas'));
@@ -478,6 +528,10 @@
     }
     else if (announce && r.uploaded) P.toast('Partida subida al grupo');
     const err = r.errors.find((x) => !x.error.offline);
-    if (err && announce) P.toast('No se pudo sincronizar «' + err.group.name + '»');
+    if (r.kicked) {
+      const msg = 'Este móvil ya no tiene acceso a «' + r.kicked.name + '». Puede que el creador lo haya quitado.\n\nTus partidas siguen aquí. Para volver, pide una invitación nueva y pulsa «Unirse con una invitación».';
+      if (P.hasOverlay()) P.toast('Ya no tienes acceso a «' + r.kicked.name + '»'); else P.info('Ya no estás en el grupo', msg);
+    } else if (err && announce) P.toast('No se pudo sincronizar «' + err.group.name + '»');
+    else if (announce && r.errors.some((x) => x.error.offline && x.group.pending.length)) P.toast('Sin conexión: se subirá al grupo más tarde');
   };
 })();

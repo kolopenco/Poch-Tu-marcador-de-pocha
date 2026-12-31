@@ -53,6 +53,8 @@ final class Cloud {
     static final class CloudException extends Exception {
         final int status;
         final boolean offline;
+        /** Este móvil ya no está en el grupo. kicked: se acaba de saber (se avisa una vez). */
+        boolean gone, kicked;
 
         CloudException(String msg, int status, boolean offline) {
             super(msg);
@@ -250,6 +252,10 @@ final class Cloud {
         TOKENS.put(g, new String[]{r.optString("idToken"), String.valueOf(System.currentTimeMillis() + (r.optLong("expiresIn", 3600) - 120) * 1000)});
     }
 
+    private static boolean badIdentity(CloudException e) {
+        return !e.offline && e.status >= 400 && e.status < 500 && e.status != 429;
+    }
+
     private static String token(Host h, Group g) throws Exception {
         String[] t = TOKENS.get(g);
         if (t != null && Long.parseLong(t[1]) > System.currentTimeMillis()) return t[0];
@@ -264,7 +270,7 @@ final class Cloud {
             } catch (CloudException e) {
                 // Solo si Google dice que la identidad ya no vale se crea otra; un fallo pasajero (500, 503, 429…)
                 // no puede hacer perder la identidad ni el papel de creador.
-                if (e.offline || e.status < 400 || e.status >= 500 || e.status == 429) throw e;
+                if (!badIdentity(e)) throw e;
             }
         }
         signUp(g);
@@ -386,8 +392,11 @@ final class Cloud {
         Group g = inv;
         g.owner = false;
         synchronized (JOINING) { g.refresh = JOINING.get(g.id + "|" + g.apiKey); }
+        // Si ya estuve y me quitaron, se reutiliza la misma identidad (así no salgo repetido)
+        Group old = group(h, g.id);
+        if (g.refresh == null && old != null && g.apiKey.equals(old.apiKey)) g.refresh = old.refresh;
         if (g.refresh != null) {
-            try { token(h, g); } catch (CloudException e) { if (e.offline) throw e; g.refresh = null; }
+            try { token(h, g); } catch (CloudException e) { if (!badIdentity(e)) throw e; g.refresh = null; }
         }
         if (g.refresh == null || TOKENS.get(g) == null) signUp(g);
         synchronized (JOINING) { JOINING.put(g.id + "|" + g.apiKey, g.refresh); }
@@ -444,7 +453,11 @@ final class Cloud {
                 if (meRemote != null && !map.containsKey(meRemote) && !g.dirtyPlayers.contains(g.me)) g.dirtyPlayers.add(g.me);
             }
             Group old = group(h, g.id);
-            if (old != null) h.groups().remove(old);
+            if (old != null) {       // volvía a entrar: no se pierde lo que faltaba por subir
+                g.pending.addAll(old.pending);
+                g.deleted.addAll(old.deleted);
+                h.groups().remove(old);
+            }
             h.groups().add(g);
             h.save();
         });
@@ -490,7 +503,8 @@ final class Cloud {
             http("DELETE", FS + "/" + docPath(g, "members/" + g.uid), null, tk);
         } catch (Exception ignored) { }
         h.main(() -> {
-            h.groups().remove(g);
+            Group cur = group(h, g.id);
+            if (cur != null) h.groups().remove(cur);
             for (Game game : h.games().values()) if (g.id.equals(game.group)) game.group = null;
             h.save();
         });
@@ -561,7 +575,7 @@ final class Cloud {
         if (game == null || game.group == null) return;
         Group g = group(h, game.group);
         if (g == null) return;
-        game.updated = System.currentTimeMillis();
+        game.updated = Math.max(System.currentTimeMillis(), game.updated + 1);
         if (!g.pending.contains(game.id)) g.pending.add(game.id);
         h.save();
     }
@@ -576,7 +590,7 @@ final class Cloud {
     }
 
     static void markPlayer(Host h, Player p) {
-        p.updated = System.currentTimeMillis();
+        p.updated = Math.max(System.currentTimeMillis(), p.updated + 1);
         for (Group g : h.groups()) {
             String rid = remoteId(g, p.id);
             if ((g.roster.contains(rid) || p.id.equals(g.me)) && !g.dirtyPlayers.contains(p.id)) g.dirtyPlayers.add(p.id);
@@ -594,13 +608,59 @@ final class Cloud {
 
     /** Sincroniza un grupo: baja jugadores y partidas nuevos, y sube lo pendiente. */
     static SyncResult syncGroup(Host h, Group g) throws Exception {
+        try {
+            return syncOne(h, g);
+        } catch (CloudException e) {
+            // Denegado en un grupo que ya funcionaba: este móvil ya no está dentro (se avisa una sola vez)
+            if (e.status == 403 && g.lastSync > 0 && group(h, g.id) == g) {
+                if (!g.removed) { e.kicked = true; h.main(() -> { g.removed = true; h.save(); }); }
+                e.gone = true;
+            }
+            throw e;
+        }
+    }
+
+    private static long millis(String ts) {
+        try {
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", java.util.Locale.ROOT);
+            f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            return f.parse(ts.substring(0, 23)).getTime();
+        } catch (Exception e) { return Long.MAX_VALUE; }
+    }
+
+    /** Jugadores de una partida que ya no están en la lista (se borraron en este móvil): vuelven a aparecer. */
+    private static void addMissing(Host h, Game game, Map<String, Player> people) {
+        for (String id : game.order) {
+            if (player(h, id) != null) continue;
+            Player p = new Player();
+            p.id = id; p.name = uniqueName(h, game.name(id)); p.color = game.color(id); p.created = System.currentTimeMillis();
+            h.players().add(p);
+            people.put(id, p);
+            game.names.put(id, p.name);
+        }
+    }
+
+    private static SyncResult syncOne(Host h, Group g) throws Exception {
         SyncResult res = new SyncResult();
+        if (group(h, g.id) != g) return res;       // ha salido del grupo o se ha restaurado una copia
+        // Nombre e invitación del grupo, por si el creador los ha cambiado
+        String tk = token(h, g);
+        Map<String, String> gdoc = new HashMap<>();
+        try {
+            Object o = http("GET", FS + "/" + docPath(g, null), null, tk);
+            if (o instanceof JSONObject) gdoc.putAll(fields((JSONObject) o));
+        } catch (CloudException e) { if (e.status != 404) throw e; }
         List<JSONObject> pd = query(h, g, "players", g.lastPlayers);
         List<JSONObject> gd = query(h, g, "games", g.lastGames);
         final JSONArray[] writes = {new JSONArray()};
-        final List<String> pushed = new ArrayList<>(), pushedDeleted = new ArrayList<>(), pushedPlayers = new ArrayList<>();
+        final List<String> pushedDeleted = new ArrayList<>();
+        final Map<String, Long> pushed = new HashMap<>(), pushedPlayers = new HashMap<>();     // id → «updated» de lo que se sube
         h.main(() -> {
+            if (group(h, g.id) != g) return;
             try {
+                String nm = gdoc.get("name"), ky = gdoc.get("key");
+                if (nm != null && !nm.isEmpty()) g.name = nm;
+                if (ky != null && !ky.isEmpty()) g.key = ky;
                 // 1) Jugadores
                 for (JSONObject d : pd) {
                     Map<String, String> f = fields(d);
@@ -622,7 +682,7 @@ final class Cloud {
                         for (Game x : h.games().values()) if (x.order.contains(lp.id)) { x.names.put(lp.id, lp.name); x.colors.put(lp.id, lp.color); }
                     }
                 }
-                // 2) Partidas
+                // 2) Partidas: si las dos partes han cambiado, gana la corrección más reciente
                 Map<String, Player> people = new LinkedHashMap<>();
                 for (Player p : h.players()) people.put(p.id, p);
                 for (JSONObject d : gd) {
@@ -630,19 +690,38 @@ final class Cloud {
                     String ts = f.get("updatedAt");
                     if (ts != null && (g.lastGames == null || ts.compareTo(g.lastGames) > 0)) g.lastGames = ts;
                     String id = docId(d);
-                    if (g.pending.contains(id)) continue;
+                    if (g.deleted.contains(id)) continue;       // la he borrado yo: falta subir el borrado
+                    boolean pending = g.pending.contains(id);
                     Game cur = h.games().get(id);
-                    boolean deleted = "true".equals(f.get("deleted"));
-                    if (cur != null && !deleted && g.uid != null && g.uid.equals(f.get("by"))) continue;   // mi propia subida
-                    if (deleted) {
-                        if (cur != null && !Model.ACTIVE.equals(cur.status)) { h.games().remove(id); res.updatedGames++; }
+                    if (cur != null && Model.ACTIVE.equals(cur.status)) continue;
+                    if ("true".equals(f.get("deleted"))) {
+                        if (cur == null || (pending && ts != null && millis(ts) < cur.updated)) continue;
+                        h.games().remove(id);
+                        g.pending.remove(id);
+                        res.updatedGames++;
                         continue;
                     }
                     Game game;
                     try { game = Backup.remap(Json.game(new JSONObject(f.get("json"))), g.ids, people); } catch (Exception e) { continue; }
                     game.group = g.id;
-                    if (cur == null) { h.games().put(game.id, game); res.newGames++; }
-                    else if (!Model.ACTIVE.equals(cur.status)) { h.games().put(game.id, game); res.updatedGames++; }
+                    if (cur == null) {
+                        h.games().put(game.id, game);
+                        addMissing(h, game, people);
+                        res.newGames++;
+                        continue;
+                    }
+                    cur.group = g.id;
+                    boolean byMe = g.uid != null && g.uid.equals(f.get("by"));
+                    if (game.updated > cur.updated || (game.updated == 0 && cur.updated == 0 && !pending && !byMe)) {
+                        cur.set(game);
+                        addMissing(h, cur, people);
+                        g.pending.remove(id);
+                        res.updatedGames++;
+                    } else if (game.updated == cur.updated && !pending && !byMe) {
+                        cur.set(game);                          // misma hora exacta: todos se quedan con la del grupo
+                    } else if (game.updated < cur.updated && !pending) {
+                        g.pending.add(id);                      // en el grupo hay una más vieja que la mía: se vuelve a subir
+                    }
                 }
                 // 3) Preparar subida
                 Map<String, String> inv = inverse(g);
@@ -654,22 +733,22 @@ final class Cloud {
                 }
                 for (String pid : toPush) {
                     Player p = player(h, pid);
-                    if (p == null) continue;
+                    if (p == null) { pushedPlayers.put(pid, 0L); continue; }
                     String rid = inv.containsKey(pid) ? inv.get(pid) : pid;
                     Player out = new Player();
                     out.id = rid; out.name = p.name; out.color = p.color; out.created = p.created; out.updated = p.updated;
                     writes[0].put(upd(docPath(g, "players/" + rid), new JSONObject().put("json", strF(Json.player(out).toString()))));
                     g.roster.add(rid);
-                    pushedPlayers.add(pid);
+                    pushedPlayers.put(pid, p.updated);
                 }
                 for (String id : g.pending) {
                     Game x = h.games().get(id);
-                    if (x == null || Model.ACTIVE.equals(x.status)) { if (x == null) pushed.add(id); continue; }
+                    if (x == null || Model.ACTIVE.equals(x.status)) { if (x == null) pushed.put(id, 0L); continue; }
                     JSONObject out = Json.game(Backup.remap(x, inv, new HashMap<>()));
                     out.remove("group");
                     writes[0].put(upd(docPath(g, "games/" + id), new JSONObject().put("json", strF(out.toString()))
                             .put("by", strF(g.uid == null ? "" : g.uid)).put("deleted", new JSONObject().put("booleanValue", false))));
-                    pushed.add(id);
+                    pushed.put(id, x.updated);
                     res.uploaded++;
                 }
                 for (String id : g.deleted) {
@@ -684,10 +763,19 @@ final class Cloud {
         });
         if (writes[0].length() > 0) commit(h, g, writes[0]);
         h.main(() -> {
-            g.pending.removeAll(pushed);
+            if (group(h, g.id) != g) return;
+            // Solo se quita lo que se ha subido tal como está ahora: lo que haya cambiado durante la subida sigue pendiente
+            for (Map.Entry<String, Long> e : pushed.entrySet()) {
+                Game x = h.games().get(e.getKey());
+                if ((x == null ? 0 : x.updated) == e.getValue()) g.pending.remove(e.getKey());
+            }
+            for (Map.Entry<String, Long> e : pushedPlayers.entrySet()) {
+                Player p = player(h, e.getKey());
+                if ((p == null ? 0 : p.updated) == e.getValue()) g.dirtyPlayers.remove(e.getKey());
+            }
             g.deleted.removeAll(pushedDeleted);
-            g.dirtyPlayers.removeAll(pushedPlayers);
             g.lastSync = System.currentTimeMillis();
+            g.removed = false;
             h.save();
         });
         // Una vez: vuelve a apuntar el nombre de este móvil en el grupo (antes podía quedar vacío)
@@ -712,6 +800,8 @@ final class Cloud {
     /** Mensaje entendible para los errores de Firebase. */
     static String explain(Exception e) {
         String m = String.valueOf(e.getMessage());
+        if (e instanceof CloudException && ((CloudException) e).gone)
+            return "Este móvil ya no tiene acceso al grupo. Pide una invitación nueva a quien lo creó y pulsa «Unirse con una invitación».";
         if (e instanceof CloudException && ((CloudException) e).offline) return "No hay conexión a Internet. Inténtalo cuando la tengas.";
         if (m.contains("ADMIN_ONLY_OPERATION") || m.contains("OPERATION_NOT_ALLOWED"))
             return "En Firebase falta activar el acceso «Anónimo» (Authentication › Sign-in method).";

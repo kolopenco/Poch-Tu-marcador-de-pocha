@@ -7,6 +7,7 @@
   /** Mensaje entendible para los errores de Firebase. */
   P.syncError = (e) => {
     const m = String((e && e.message) || e || '');
+    if (e && e.gone) return 'Este móvil ya no tiene acceso al grupo. Pide una invitación nueva a quien lo creó y pulsa «Unirse con una invitación».';
     if (e && e.offline) return 'No hay conexión a Internet. Inténtalo cuando la tengas.';
     if (/ADMIN_ONLY_OPERATION|OPERATION_NOT_ALLOWED/.test(m)) return 'En Firebase falta activar el acceso «Anónimo» (Authentication › Sign-in method).';
     if (/API key not valid|API_KEY_INVALID/.test(m)) return 'La configuración de Firebase no es válida: revisa que has copiado bien el apiKey.';
@@ -27,7 +28,7 @@
   // ------------------------------------------------------------------ lista
 
   P.Groups = function () {
-    const S = {};
+    const S = { live: true };
     S.build = () => {
       const root = h('div', { class: 'screen' });
       root.appendChild(P.cheader('Grupos de juego', P.pop, P.ibtn('info', '#fff', 22, help, 'Cómo funciona')));
@@ -39,7 +40,7 @@
       for (const g of gs) {
         const me = g.me && P.player(g.me);
         body.appendChild(P.lrow(h('span', { style: { width: '40px', height: '40px', borderRadius: '11px', background: 'rgba(30,123,242,.16)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: '0' } }, P.icon('people', '#3A92FF', 22)),
-          g.name, (me ? 'Tú: ' + me.name + ' · ' : '') + (g.lastSync ? 'Sincronizado ' + P.dateTime(g.lastSync) : 'Sin sincronizar'), () => P.push(Detail(g.id))));
+          g.name, g.removed ? 'Sin acceso: pide una invitación nueva' : (me ? 'Tú: ' + me.name + ' · ' : '') + (g.lastSync ? 'Sincronizado ' + P.dateTime(g.lastSync) : 'Sin sincronizar'), () => P.push(Detail(g.id))));
       }
       body.appendChild(h('div', { style: { height: '6px' } }));
       body.appendChild(P.primary('Unirse con una invitación', () => P.push(Join(''))));
@@ -176,7 +177,7 @@
     async function fetch1() {
       const inv = P.parseInvite(S.text);
       if (!inv) { P.info('Invitación no válida', 'No reconozco la invitación. Copia el enlace completo que te mandaron.'); return; }
-      if (P.groupById(inv.id)) { P.info('Ya estás en este grupo', '«' + P.groupById(inv.id).name + '» ya está en tu lista de grupos.'); return; }
+      if (P.groupById(inv.id) && !P.groupById(inv.id).removed) { P.info('Ya estás en este grupo', '«' + P.groupById(inv.id).name + '» ya está en tu lista de grupos.'); return; }
       S.busy = true; P.refresh();
       try {
         S.fetched = await P.joinFetch(inv);
@@ -233,22 +234,26 @@
   }
 
   function Detail(id) {
-    const S = { members: null };
+    const S = { members: null, live: true };
     S.build = () => {
       const g = P.groupById(id);
       const root = h('div', { class: 'screen' });
       if (!g) { root.append(P.cheader('Grupo', P.pop), h('div', { class: 'empty' }, 'Ya no estás en este grupo.')); return root; }
       root.appendChild(P.cheader(g.name, P.pop));
       const body = h('div', { class: 'body' });
+      if (g.removed) body.appendChild(h('div', { class: 'banner gold', style: { marginBottom: '10px' } }, P.icon('info', '#F2B41F', 20),
+        h('div', { class: 'grow' }, 'Este móvil ya no tiene acceso al grupo. Tus partidas siguen aquí. Para volver, pide una invitación nueva y pulsa «Unirse con una invitación».')));
       const me = g.me && P.player(g.me);
+      const waiting = (g.pending || []).length + (g.deleted || []).length + (g.dirtyPlayers || []).length;
       const games = st.games.filter((x) => x.group === g.id && E.counts(x)).length;
       body.appendChild(h('div', { class: 'card', style: { padding: '4px 14px' } },
         P.kv('Tú eres', me ? me.name : '—'), P.kv('Partidas del grupo', String(games)),
-        P.kv('Última sincronización', g.lastSync ? P.dateTime(g.lastSync) : 'Nunca'), P.kv('Papel', g.owner ? 'Creador del grupo' : 'Miembro')));
+        P.kv('Última sincronización', g.lastSync ? P.dateTime(g.lastSync) : 'Nunca'), P.kv('Papel', g.owner ? 'Creador del grupo' : 'Miembro'),
+        waiting ? P.kv('Pendiente de subir', P.plural(waiting, 'cambio', 'cambios')) : null));
       body.appendChild(P.primary('Invitar amigos', () => invite(g)));
       body.appendChild(h('div', { style: { height: '10px' } }));
       body.appendChild(P.secondary(P.syncing() ? 'Sincronizando…' : 'Sincronizar ahora', '#4AA0FF', async () => {
-        try { const r = await P.syncGroup(g); P.refresh(); P.toast(r.newGames + r.updatedGames ? P.plural(r.newGames + r.updatedGames, 'partida nueva', 'partidas nuevas') : 'Todo al día'); }
+        try { const r = await P.syncGroup(g); P.refreshIfIdle(); P.toast(r.newGames + r.updatedGames ? P.plural(r.newGames + r.updatedGames, 'partida nueva', 'partidas nuevas') : 'Todo al día'); }
         catch (e) { P.info('No se pudo sincronizar', P.syncError(e)); }
       }, 'sync'));
       const loose = P.looseGames();
@@ -257,7 +262,7 @@
         body.appendChild(P.secondary('Subir mis partidas anteriores (' + loose.length + ')', '#4AA0FF', () => P.confirm('Subir partidas al grupo',
           'Tienes ' + P.plural(loose.length, 'partida', 'partidas') + ' sin grupo (de antes de unirte o jugadas con «Sin grupo»). Se subirán a «' + g.name + '» y las verán todos.\n\nSi otra persona ya apuntó alguna de esas partidas, saldrá dos veces (podéis borrar una). También puedes compartirlas de una en una desde el Historial.',
           'Subir', false, async () => {
-            try { await P.shareGames(g, loose); P.refresh(); P.toast(P.plural(loose.length, 'partida subida', 'partidas subidas') + ' al grupo'); }
+            try { await P.shareGames(g, loose); P.refreshIfIdle(); P.toast(P.plural(loose.length, 'partida subida', 'partidas subidas') + ' al grupo'); }
             catch (e) { P.refresh(); P.info('No se pudieron subir', P.syncError(e) + '\n\nSe volverá a intentar al sincronizar.'); }
           }), 'upload'));
       }
@@ -273,7 +278,7 @@
           'Elige jugadores de tu móvil. Aparecerán en todos los móviles del grupo, aunque no tengan la app, y al unirse podrán elegirse.',
           outG, [], 'Añadir', (ids) => {
             if (!ids.length) return false;
-            P.addPlayersToGroup(g, ids).then(() => { P.refresh(); P.toast(P.plural(ids.length, 'jugador añadido', 'jugadores añadidos') + ' al grupo'); })
+            P.addPlayersToGroup(g, ids).then(() => { P.refreshIfIdle(); P.toast(P.plural(ids.length, 'jugador añadido', 'jugadores añadidos') + ' al grupo'); })
               .catch((e) => { P.refresh(); P.info('No se pudieron añadir', P.syncError(e) + '\n\nSe volverá a intentar al sincronizar.'); });
             return true;
           }), 'plus'));
@@ -291,7 +296,7 @@
           mb.appendChild(h('div', { class: 'row', style: { padding: '8px 0' } }, lp ? P.dot(lp.color, 18) : P.icon('people', 'var(--muted)', 18),
             h('div', { class: 'grow ell', style: { fontWeight: '500' } }, (lp ? lp.name : m.name || 'Jugador del grupo') + (m.uid === g.uid ? ' (este móvil)' : '')),
             g.owner && m.uid !== g.uid ? h('button', { class: 'chip', onclick: () => P.confirm('Quitar del grupo', 'Este móvil dejará de ver las partidas del grupo. Si tiene la invitación podría volver a entrar: cambia la invitación para evitarlo.', 'Quitar', true, async () => {
-              try { await P.removeMember(g, m.uid); P.refresh(); } catch (e) { P.info('No se pudo quitar', P.syncError(e)); }
+              try { await P.removeMember(g, m.uid); P.refreshIfIdle(); } catch (e) { P.info('No se pudo quitar', P.syncError(e)); }
             }) }, 'Quitar') : null));
         });
       }).catch((e) => { mb.replaceChildren(h('div', { class: 'muted' }, P.syncError(e))); });
@@ -299,7 +304,7 @@
         body.appendChild(P.section('Como creador'));
         body.appendChild(P.secondary('Cambiar el nombre', '#B4BFD2', () => P.prompt('Nombre del grupo', 'Nombre', g.name, 'Guardar', async (n) => {
           if (!n) return;
-          try { await P.renameGroup(g, n); P.refresh(); } catch (e) { P.info('No se pudo cambiar', P.syncError(e)); }
+          try { await P.renameGroup(g, n); P.refreshIfIdle(); } catch (e) { P.info('No se pudo cambiar', P.syncError(e)); }
         }), 'edit'));
         body.appendChild(h('div', { style: { height: '10px' } }));
         body.appendChild(P.secondary('Cambiar la invitación', '#F2B41F', () => P.confirm('Cambiar la invitación', 'La invitación antigua dejará de servir para entrar. Quien ya está en el grupo sigue dentro.', 'Cambiar', false, async () => {
@@ -307,7 +312,7 @@
         }), 'undo'));
       }
       body.appendChild(P.section('Salir'));
-      body.appendChild(P.secondary('Salir del grupo', '#FF6A5C', () => P.confirm('Salir del grupo', 'Dejarás de recibir sus partidas. Las que ya tienes se quedan en tu móvil.', 'Salir', true, async () => {
+      body.appendChild(P.secondary('Salir del grupo', '#FF6A5C', () => P.confirm('Salir del grupo', (g.owner ? 'Eres el creador. Si sales, nadie podrá cambiar el nombre ni la invitación, ni quitar móviles, y ese papel no se recupera volviendo a entrar. El grupo seguirá funcionando para los demás.\n\n' : '') + 'Dejarás de recibir sus partidas. Las que ya tienes se quedan en tu móvil.' + ((g.pending || []).length ? '\n\nTienes ' + P.plural(g.pending.length, 'partida', 'partidas') + ' sin subir: el grupo no las verá.' : ''), 'Salir', true, async () => {
         await P.leaveGroup(g); P.pop(); P.toast('Has salido de «' + g.name + '»');
       }), 'close'));
       S.scrollEl = h('div', { class: 'scroll' }, body);

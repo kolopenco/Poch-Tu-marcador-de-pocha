@@ -159,7 +159,7 @@ final class Backup {
 
     static final class MergeResult {
         Data data;
-        int newPlayers, mergedPlayers, newGames, updatedGames, sameGames, skippedActive, newProfiles, newGroups;
+        int newPlayers, mergedPlayers, newGames, updatedGames, sameGames, skippedActive, newProfiles, skippedGroups;
     }
 
     /**
@@ -178,6 +178,9 @@ final class Backup {
         d.statsSel.addAll(mine.statsSel);
         d.groups = new ArrayList<>();
         if (mine.groups != null) d.groups.addAll(mine.groups);
+
+        Set<String> myGroups = new HashSet<>();
+        for (Model.Group g : d.groups) myGroups.add(g.id);
 
         Map<String, String> ids = new LinkedHashMap<>();
         Map<String, Player> people = new LinkedHashMap<>();
@@ -205,6 +208,7 @@ final class Backup {
         for (Game src : in.games) {
             if (Model.ACTIVE.equals(src.status)) { r.skippedActive++; continue; }
             Game g = remap(src, ids, people);
+            if (g.group != null && !myGroups.contains(g.group)) g.group = null;      // de un grupo en el que no estoy
             int found = -1;
             for (int i = 0; i < d.games.size(); i++) if (d.games.get(i).id.equals(g.id)) found = i;
             if (found < 0) {
@@ -226,30 +230,8 @@ final class Backup {
         for (Rules x : in.profiles) {
             if (pids.add(x.id)) { d.profiles.add(x.copy()); r.newProfiles++; }
         }
-        // Grupos que aún no tengo: entran con la identidad de la copia, traduciendo sus jugadores a los míos
-        if (in.groups != null) {
-            Set<String> have = new HashSet<>();
-            for (Model.Group g : d.groups) have.add(g.id);
-            for (Model.Group src : in.groups) {
-                if (!have.add(src.id)) continue;
-                Model.Group g = Json.group(Json.group(src));
-                g.ids.clear();
-                for (Map.Entry<String, String> e : src.ids.entrySet()) g.ids.put(e.getKey(), id(ids, e.getValue()));
-                for (String rid : src.roster) {           // jugadores del grupo que en la copia tenían su mismo id
-                    String to = ids.get(rid);
-                    if (to != null && !to.equals(rid) && !g.ids.containsKey(rid)) g.ids.put(rid, to);
-                }
-                if (g.me != null) g.me = id(ids, g.me);
-                List<String> dirty = new ArrayList<>();
-                for (String p : src.dirtyPlayers) dirty.add(id(ids, p));
-                g.dirtyPlayers.clear();
-                g.dirtyPlayers.addAll(dirty);
-                g.lastPlayers = null;                     // se vuelve a bajar todo la próxima vez
-                g.lastGames = null;
-                d.groups.add(g);
-                r.newGroups++;
-            }
-        }
+        // Los grupos no se mezclan: llevan la identidad de quien hizo la copia (para recuperarlos, «Sustituir todo»)
+        if (in.groups != null) for (Model.Group g : in.groups) if (!myGroups.contains(g.id)) r.skippedGroups++;
         r.data = d;
         return r;
     }

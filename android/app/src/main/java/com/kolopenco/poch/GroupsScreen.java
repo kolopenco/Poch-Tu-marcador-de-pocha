@@ -63,7 +63,7 @@ class GroupsScreen extends Screen {
         }
         for (Group g : st.groups) {
             Player me = st.player(g.me);
-            String sub = (me != null ? "Tú: " + me.name : "Sin elegir quién eres")
+            String sub = g.removed ? "Sin acceso: pide una invitación nueva" : (me != null ? "Tú: " + me.name : "Sin elegir quién eres")
                     + " · " + (g.lastSync == 0 ? "sin sincronizar" : "sincronizado " + Ui.dateTime(g.lastSync));
             body.addView(Ui.listRow(SettingsScreen.badge(Ico.PEOPLE, Theme.BLUE_HI), g.name, sub, () -> a.push(new GroupDetail(a, g.id))));
         }
@@ -421,7 +421,7 @@ class JoinScreen extends Screen {
             return;
         }
         Group old = st.group(inv.id);
-        if (old != null) {
+        if (old != null && !old.removed) {
             a.info("Ya estás en este grupo", "«" + old.name + "» ya está en tu lista de grupos.");
             return;
         }
@@ -550,6 +550,11 @@ class GroupDetail extends Screen {
         LinearLayout body = Ui.v();
         Ui.pad(body, 16, 4, 16, 20);
 
+        if (g.removed) {
+            LinearLayout w = Ui.card();
+            w.addView(Ui.tv("Este móvil ya no tiene acceso al grupo. Tus partidas siguen aquí. Para volver, pide una invitación nueva y pulsa «Unirse con una invitación».", 14, Theme.YELLOW, Theme.REG));
+            body.addView(w, Ui.cardLp());
+        }
         int games = 0;
         for (Model.Game x : st.games.values()) if (g.id.equals(x.group)) games++;
         LinearLayout c = Ui.card();
@@ -663,7 +668,9 @@ class GroupDetail extends Screen {
             body.addView(Ui.space(10));
         }
         body.addView(Ui.secondary("Salir del grupo", Theme.RED_HI, () -> a.confirm("Salir del grupo",
-                "Dejarás de recibir sus partidas. Las que ya tienes se quedan en tu móvil.", "Salir", true,
+                (g.owner ? "Eres el creador. Si sales, nadie podrá cambiar el nombre ni la invitación, ni quitar móviles, y ese papel no se recupera volviendo a entrar. El grupo seguirá funcionando para los demás.\n\n" : "")
+                        + "Dejarás de recibir sus partidas. Las que ya tienes se quedan en tu móvil."
+                        + (g.pending.isEmpty() ? "" : "\n\nTienes " + Ui.plural(g.pending.size(), "partida", "partidas") + " sin subir: el grupo no las verá."), "Salir", true,
                 () -> Sync.run(a, () -> { Cloud.leave(Sync.host(a), g); return true; }, v -> {
                     if (g.id.equals(st.lastGroup)) st.saveLastGroup(null);
                     a.pop();

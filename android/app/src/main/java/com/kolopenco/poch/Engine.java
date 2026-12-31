@@ -169,10 +169,11 @@ final class Engine {
         return x.v * r.penalty * f;
     }
 
-    /** Puntos acumulados hasta la ronda idx incluida (con lo provisional que haya). */
+    /** Puntos acumulados hasta la ronda idx incluida (con lo provisional que haya). Los desempates no suman. */
     static int total(Game g, int idx, String pid) {
         int t = 0;
         for (int i = 0; i <= idx && i < g.rounds.size(); i++) {
+            if (g.rounds.get(i).tiebreak) continue;
             Integer p = points(g, g.rounds.get(i), pid);
             if (p != null) t += p;
         }
@@ -276,6 +277,8 @@ final class Engine {
         String pid;
         int total;
         int pos;
+        /** Va por delante de otro empatado gracias al desempate. */
+        boolean tb;
     }
 
     /** Clasificación por puntos; los empatados comparten puesto (1, 1, 3…). */
@@ -288,11 +291,63 @@ final class Engine {
             out.add(r);
         }
         Collections.sort(out, (a, b) -> Integer.compare(b.total, a.total));
-        for (int i = 0; i < out.size(); i++) {
-            Rank r = out.get(i);
-            r.pos = (i > 0 && out.get(i - 1).total == r.total) ? out.get(i - 1).pos : i + 1;
+        if (out.isEmpty()) return out;
+        // Los empatados en cabeza se ordenan por las rondas de desempate jugadas entre ellos
+        List<Rank> top = new ArrayList<>(), rest = new ArrayList<>();
+        for (Rank r : out) (r.total == out.get(0).total ? top : rest).add(r);
+        List<Rank> tail = new ArrayList<>();
+        for (Round rd : g.rounds) {
+            if (top.size() < 2) break;
+            if (!rd.tiebreak || !rd.saved || !sameSet(rd.only, pids(top))) continue;
+            int best = Integer.MIN_VALUE;
+            for (Rank r : top) best = Math.max(best, tbPoints(g, rd, r));
+            List<Rank> win = new ArrayList<>(), lost = new ArrayList<>();
+            for (Rank r : top) (tbPoints(g, rd, r) == best ? win : lost).add(r);
+            top = win;
+            if (lost.isEmpty()) continue;
+            Collections.sort(lost, (a, b) -> Integer.compare(tbPoints(g, rd, b), tbPoints(g, rd, a)));
+            for (int i = 0; i < lost.size(); i++) {
+                Rank r = lost.get(i);
+                r.pos = i > 0 && tbPoints(g, rd, lost.get(i - 1)) == tbPoints(g, rd, r) ? lost.get(i - 1).pos : top.size() + i + 1;
+            }
+            tail.addAll(0, lost);
+            for (Rank r : top) r.tb = true;
         }
-        return out;
+        for (Rank r : top) r.pos = 1;
+        List<Rank> done = new ArrayList<>(top);
+        done.addAll(tail);
+        int k = done.size();
+        for (int i = 0; i < rest.size(); i++) {
+            Rank r = rest.get(i);
+            r.pos = (i > 0 && rest.get(i - 1).total == r.total) ? rest.get(i - 1).pos : k + i + 1;
+        }
+        done.addAll(rest);
+        return done;
+    }
+
+    private static int tbPoints(Game g, Round rd, Rank r) {
+        Integer p = points(g, rd, r.pid);
+        return p == null ? -1000000000 : p;
+    }
+
+    private static List<String> pids(List<Rank> l) {
+        List<String> o = new ArrayList<>();
+        for (Rank r : l) o.add(r.pid);
+        return o;
+    }
+
+    private static boolean sameSet(List<String> a, List<String> b) {
+        return a != null && a.size() == b.size() && b.containsAll(a);
+    }
+
+    /** Tras corregir una ronda: quita el desempate sin jugar que ya no corresponde y añade el que haga falta. */
+    static void fixTiebreak(Game g) {
+        List<String> lead = leaders(g);
+        for (int i = g.rounds.size() - 1; i >= 0; i--) {
+            Round r = g.rounds.get(i);
+            if (r.tiebreak && !r.saved && (lead.size() < 2 || !sameSet(r.only, lead))) g.rounds.remove(i);
+        }
+        ensureTiebreak(g);
     }
 
     static List<String> leaders(Game g) {
@@ -351,7 +406,7 @@ final class Engine {
         rv.after = after;
         rd.revs.add(rv);
         if (!rd.auction) rd.winner = null;
-        if (Model.ACTIVE.equals(g.status)) ensureTiebreak(g);
+        if (Model.ACTIVE.equals(g.status)) fixTiebreak(g);
         return true;
     }
 
@@ -377,7 +432,7 @@ final class Engine {
             u.before = cur;
             u.after = rv.before.copy();
             rd.revs.add(u);
-            if (Model.ACTIVE.equals(g.status)) ensureTiebreak(g);
+            if (Model.ACTIVE.equals(g.status)) fixTiebreak(g);
             return true;
         }
         return false;

@@ -29,12 +29,13 @@ import java.util.Set;
 
 /** Marcador de una partida: en curso o en revisión desde el historial. */
 class GameScreen extends Screen {
-    final Game g;
+    final String id;
+    /** La partida o, mientras se corrige una ronda, un borrador: hasta «Guardar cambios» no se toca la de verdad. */
+    private Game g;
     /** Revisión de una partida cerrada (desde el historial): sin «Guardar ronda». */
     final boolean review;
     int vi;
     boolean editing;
-    Snap editSnap;
 
     private Views.RoundStrip strip;
     private TextView label;
@@ -48,9 +49,17 @@ class GameScreen extends Screen {
     GameScreen(MainActivity a, Game g, boolean review, int startIdx) {
         super(a);
         this.g = g;
+        this.id = g.id;
         this.review = review;
         this.vi = startIdx;
     }
+
+    private Game real() {
+        Game x = st.games.get(id);
+        return x != null ? x : g;
+    }
+
+    @Override boolean liveRefresh() { return review && !editing; }
 
     int maxSel() {
         if (review) return Math.max(0, Engine.savedCount(g) - 1);
@@ -67,6 +76,7 @@ class GameScreen extends Screen {
     }
 
     @Override View build() {
+        if (!editing) g = real();
         vi = Math.max(0, Math.min(vi, maxSel()));
         LinearLayout root = Ui.v();
 
@@ -181,8 +191,9 @@ class GameScreen extends Screen {
         int per = (avail - gap * (n - 1)) / n;
         // Con pocos jugadores las tarjetas crecen (y todo su contenido con ellas);
         // con muchos encogen hasta un mínimo legible y, si aun así no caben, se desplaza.
+        // Si no caben ni al mínimo hay que desplazarse igual: mejor con botones cómodos.
         int min = dp(full ? 70 : 62), max = dp(full ? 150 : 140);
-        int h = Math.max(min, Math.min(max, per));
+        int h = per < min ? dp(full ? 84 : 76) : Math.min(max, per);
         for (int i = 0; i < n; i++) {
             Views.PlayerCard pc = cards.get(i);
             LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) pc.getLayoutParams();
@@ -240,7 +251,7 @@ class GameScreen extends Screen {
             bannerIcon.setImageDrawable(new Ico(Ico.CROWN, Theme.GOLD).rich());
             List<String> names = new ArrayList<>();
             for (String p : Engine.players(g, r)) names.add(g.name(p));
-            bannerText.setText("Desempate: " + joinNames(names));
+            bannerText.setText("Desempate: " + joinNames(names) + " · no suma puntos");
         } else if (r.auction) {
             banner.setVisibility(View.VISIBLE);
             bannerIcon.setImageDrawable(new Ico(Ico.GAVEL, Theme.GOLD).rich());
@@ -301,7 +312,7 @@ class GameScreen extends Screen {
             pc.name = g.name(p);
             pc.color = g.color(p);
             pc.score = Engine.total(g, vi, p);
-            pc.delta = Engine.points(g, r, p);
+            pc.delta = r.tiebreak ? null : Engine.points(g, r, p);
             int[] af = Engine.af(g, vi, p);
             pc.hits = af[0];
             pc.misses = af[1];
@@ -498,15 +509,20 @@ class GameScreen extends Screen {
         return out;
     }
 
-    private void startEdit() {
+    /** Empieza a corregir sobre un borrador. */
+    void draft() {
+        g = Json.copy(real());
         editing = true;
-        editSnap = rd().snap();
+    }
+
+    private void startEdit() {
+        draft();
         render(false);
     }
 
     private void cancelEdit() {
-        rd().apply(editSnap);
         editing = false;
+        g = real();
         render(false);
     }
 
@@ -514,7 +530,17 @@ class GameScreen extends Screen {
         Round r = rd();
         if (!Engine.canSave(g, r)) return;
         editing = false;
-        boolean any = Engine.commitEdit(g, r, editSnap, System.currentTimeMillis());
+        Game now = st.games.get(id);
+        if (now == null || vi >= now.rounds.size()) {
+            a.toast("Esta partida ya no existe");
+            if (review) a.pop(); else a.refresh();
+            return;
+        }
+        Round rn = now.rounds.get(vi);
+        Snap before = rn.snap();
+        rn.apply(r.snap());
+        g = now;
+        boolean any = Engine.commitEdit(g, rn, before, System.currentTimeMillis());
         if (any) {
             st.saveGame(g);
             if (!Model.ACTIVE.equals(g.status)) Sync.changed(a, g);
@@ -598,7 +624,7 @@ class GameTab extends Screen {
     @Override View build() {
         Game g = st.active();
         if (g != null) {
-            if (inner == null || inner.g != g) inner = new GameScreen(a, g, false, Engine.current(g));
+            if (inner == null || !inner.id.equals(g.id)) inner = new GameScreen(a, g, false, Engine.current(g));
             else if (!inner.editing) inner.vi = jumpToCurrent ? inner.maxSel() : Math.min(inner.vi, inner.maxSel());
             jumpToCurrent = false;
             View v = inner.build();
@@ -765,7 +791,7 @@ class FinalScreen extends Screen {
         Sync.changed(a, g);
         a.popToRoot(0);
         a.openIn(1, new HistoryDetail(a, g.id));
-        a.toast(g.group != null ? "Partida guardada y compartida con el grupo" : "Partida guardada en el historial");
+        a.toast("Partida guardada en el historial");
     }
 
     static final int[] MEDALS = {Theme.GOLD, Theme.SILVER, Theme.BRONZE};
@@ -804,7 +830,8 @@ class FinalScreen extends Screen {
             col.setPadding(dp(10), 0, 0, 0);
             col.addView(Ui.one(g.name(r.pid), 16.5f, Theme.TEXT, Theme.SEMI));
             int[] af = Engine.af(g, g.rounds.size() - 1, r.pid);
-            TextView sub = Ui.one(Ui.plural(af[0], "acierto", "aciertos") + " · " + Ui.plural(af[1], "fallo", "fallos"),
+            TextView sub = Ui.one(Ui.plural(af[0], "acierto", "aciertos") + " · " + Ui.plural(af[1], "fallo", "fallos")
+                            + (r.tb && r.pos == 1 && !early ? " · gana el desempate" : ""),
                     12.5f, Theme.TEXT2, Theme.REG);
             sub.setPadding(0, dp(3), 0, 0);
             col.addView(sub);

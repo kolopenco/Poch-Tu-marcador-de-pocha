@@ -191,6 +191,9 @@ svg { display: block; flex-shrink: 0; }
 .pc .ctl .lb:first-child { margin-left: 0; }
 .pc .ctl button { height: calc(26px * var(--kb)); width: calc(32px * var(--kb)); border-radius: calc(6px * var(--kb)); background: rgba(0,0,0,.19); display: flex; align-items: center; justify-content: center; }
 .pc .ctl.full button { width: calc(28px * var(--kb)); }
+/* Zona de toque más grande que el botón que se ve */
+.pc .ctl button { position: relative; }
+.pc .ctl button::after { content: ''; position: absolute; inset: -9px -1.5px; }
 .pc .ctl button:active { background: rgba(255,255,255,.33); }
 .pc .ctl .val { width: calc(46px * var(--kb)); background: rgba(0,0,0,.3); font-size: calc(17.5px * var(--kb)); font-weight: 700; }
 .pc .ctl.full .val { width: calc(36px * var(--kb)); font-size: calc(16px * var(--kb)); }
@@ -206,6 +209,7 @@ svg { display: block; flex-shrink: 0; }
 .steps .cur .n { background: var(--blue); color: #fff; } .steps .done .n { background: var(--green); }
 .steps .ln { flex: 1; height: 2px; margin: 0 6px; background: var(--border2); min-width: 12px; }
 .steps .ln.on { background: var(--blue); }
+@media (max-width: 359px) { .steps { margin: 0 12px 6px; } .steps .st { gap: 5px; font-size: 12px; } .steps .n { width: 22px; height: 22px; } .steps .ln { min-width: 6px; margin: 0 4px; } }
 .prow { display: flex; align-items: center; height: 60px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; margin-bottom: 8px; padding: 0 4px; position: relative; transition: transform .12s; }
 .prow.dragging { z-index: 2; transform: scale(1.02); box-shadow: 0 10px 24px rgba(0,0,0,.5); transition: none; }
 .prow .handle { width: 44px; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--muted); touch-action: none; cursor: grab; }

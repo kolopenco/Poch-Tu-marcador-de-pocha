@@ -164,9 +164,11 @@
     return pointsR(g.rules, g.mode, rd.mult, plays(rd, pid) ? rd.res && rd.res[pid] : null);
   }
 
+  /** Puntos acumulados. Las rondas de desempate no suman: solo deciden el orden entre los empatados. */
   function total(g, idx, pid) {
     let t = 0;
     for (let i = 0; i <= idx && i < g.rounds.length; i++) {
+      if (g.rounds[i].tiebreak) continue;
       const p = points(g, g.rounds[i], pid);
       if (p != null) t += p;
     }
@@ -235,11 +237,30 @@
   // ------------------------------------------------------------------ clasificación
 
   function standings(g) {
-    const out = g.order.map((p) => ({ pid: p, total: totalAll(g, p), pos: 0 }));
+    const out = g.order.map((p) => ({ pid: p, total: totalAll(g, p), pos: 0, tb: false }));
     out.sort((a, b) => b.total - a.total);
-    out.forEach((r, i) => { r.pos = (i > 0 && out[i - 1].total === r.total) ? out[i - 1].pos : i + 1; });
-    return out;
+    // Los empatados en cabeza se ordenan por las rondas de desempate jugadas entre ellos
+    let top = out.filter((r) => r.total === out[0].total);
+    const rest = out.slice(top.length);
+    const done = [], tail = [];
+    for (const rd of g.rounds) {
+      if (top.length < 2) break;
+      if (!rd.tiebreak || !rd.saved || !sameSet(rd.only, top.map((r) => r.pid))) continue;
+      const v = (r) => { const p = points(g, rd, r.pid); return p == null ? -1e9 : p; };
+      const best = Math.max.apply(null, top.map(v));
+      const lost = top.filter((r) => v(r) !== best).sort((a, b) => v(b) - v(a));
+      top = top.filter((r) => v(r) === best);
+      if (!lost.length) continue;
+      lost.forEach((r, i) => { r.pos = (i > 0 && v(lost[i - 1]) === v(r)) ? lost[i - 1].pos : top.length + i + 1; });
+      tail.unshift(lost);
+      top.forEach((r) => { r.tb = true; });
+    }
+    top.forEach((r) => { r.pos = 1; done.push(r); });
+    for (const l of tail) done.push.apply(done, l);
+    rest.forEach((r, i) => { r.pos = (i > 0 && rest[i - 1].total === r.total) ? rest[i - 1].pos : done.length + i + 1; });
+    return done.concat(rest);
   }
+  const sameSet = (a, b) => !!a && a.length === b.length && a.every((x) => b.indexOf(x) >= 0);
 
   const leaders = (g) => standings(g).filter((r) => r.pos === 1).map((r) => r.pid);
   const allSaved = (g) => current(g) >= g.rounds.length;
@@ -250,6 +271,16 @@
     if (!needsTiebreak(g)) return false;
     g.rounds.push({ cards: 1, auction: false, tiebreak: true, only: leaders(g).slice(), res: {}, saved: false });
     return true;
+  }
+
+  /** Tras corregir una ronda: quita el desempate sin jugar que ya no corresponde y añade el que haga falta. */
+  function fixTiebreak(g) {
+    const lead = leaders(g);
+    for (let i = g.rounds.length - 1; i >= 0; i--) {
+      const r = g.rounds[i];
+      if (r.tiebreak && !r.saved && (lead.length < 2 || !sameSet(r.only, lead))) g.rounds.splice(i, 1);
+    }
+    ensureTiebreak(g);
   }
 
   function setTieRule(g, tie) {
@@ -313,7 +344,7 @@
     if (!rd.revs) rd.revs = [];
     rd.revs.push({ at: now, before: copy(before), after });
     if (!rd.auction) delete rd.winner;
-    if (g.status === ACTIVE) ensureTiebreak(g);
+    if (g.status === ACTIVE) fixTiebreak(g);
     return true;
   }
 
@@ -332,7 +363,7 @@
       applySnap(rd, rv.before);
       rv.undone = true;
       revs.push({ at: now, isUndo: true, before: cur, after: copy(rv.before) });
-      if (g.status === ACTIVE) ensureTiebreak(g);
+      if (g.status === ACTIVE) fixTiebreak(g);
       return true;
     }
     return false;
@@ -476,6 +507,7 @@
       roster: Array.isArray(g.roster) ? g.roster.slice() : Object.keys(g.roster || {}),
       pending: (g.pending || []).slice(), deleted: (g.deleted || []).slice(), dirtyPlayers: (g.dirtyPlayers || []).slice(),
       lastPlayers: g.lastPlayers, lastGames: g.lastGames, lastSync: g.lastSync || 0,
+      meName: g.meName, memberV: g.memberV, removed: g.removed ? true : undefined,
     };
   }
   function groupIn(o) {
@@ -486,6 +518,7 @@
       owner: !!o.owner, me: o.me || null, ids: Object.assign({}, o.ids || {}), roster,
       pending: (o.pending || []).slice(), deleted: (o.deleted || []).slice(), dirtyPlayers: (o.dirtyPlayers || []).slice(),
       lastPlayers: o.lastPlayers || null, lastGames: o.lastGames || null, lastSync: o.lastSync || 0,
+      meName: o.meName || undefined, memberV: o.memberV || undefined, removed: o.removed ? true : undefined,
     };
   }
 
@@ -496,7 +529,7 @@
     if ((o.schema || 0) > 1) throw new Error('La copia es de una versión más nueva de la app. Actualiza Poch! antes de restaurarla.');
     const d = {
       version: o.version || '', exported: o.exported || 0,
-      players: (o.players || []).filter((p) => p && p.id).map((p) => ({ id: p.id, name: p.name || '', color: isNum(p.color) ? p.color : (0xFF607080 | 0), created: p.created || 0 })),
+      players: (o.players || []).filter((p) => p && p.id).map((p) => ({ id: p.id, name: p.name || '', color: isNum(p.color) ? p.color : (0xFF607080 | 0), created: p.created || 0, updated: p.updated || undefined })),
       profiles: (o.profiles || []).filter(Boolean).map(normRules),
       defaultProfile: o.defaultProfile || '',
       games: (o.games || []).filter((g) => g && g.id).map(normGame),
@@ -577,13 +610,13 @@
 
   /** Mezcla la copia con mis datos (misma regla que Backup.merge de Android). */
   function merge(mine, inc, map) {
-    const r = { newPlayers: 0, mergedPlayers: 0, newGames: 0, updatedGames: 0, sameGames: 0, skippedActive: 0, newProfiles: 0, newGroups: 0 };
+    const r = { newPlayers: 0, mergedPlayers: 0, newGames: 0, updatedGames: 0, sameGames: 0, skippedActive: 0, newProfiles: 0, skippedGroups: 0 };
     const d = {
       players: mine.players.slice(), profiles: mine.profiles.slice(), defaultProfile: mine.defaultProfile,
       games: mine.games.slice(), activeGame: mine.activeGame, statsSel: (mine.statsSel || []).slice(),
       groups: (mine.groups || []).slice(),
     };
-    const people = {};
+    const people = {}, myGroups = new Set(d.groups.map((g) => g.id));
     for (const p of d.players) people[p.id] = p;
     const ids = {}, targets = new Set();
     for (const p of inc.players) {
@@ -601,6 +634,7 @@
     for (const src of inc.games) {
       if (src.status === ACTIVE) { r.skippedActive++; continue; }
       const g = remapGame(src, ids, people);
+      if (g.group && !myGroups.has(g.group)) delete g.group;      // de un grupo en el que no estoy
       const i = d.games.findIndex((x) => x.id === g.id);
       if (i < 0) { d.games.push(g); r.newGames++; }
       else if (d.games[i].status === ACTIVE || savedCount(g) <= savedCount(d.games[i])) r.sameGames++;
@@ -608,22 +642,8 @@
     }
     const pids = new Set(d.profiles.map((x) => x.id));
     for (const x of inc.profiles) if (!pids.has(x.id)) { pids.add(x.id); d.profiles.push(copy(x)); r.newProfiles++; }
-    // Grupos que aún no tengo: entran con la identidad de la copia, con sus jugadores traducidos a los míos
-    const have = new Set(d.groups.map((g) => g.id));
-    const to = (p) => ids[p] || p;
-    for (const src of inc.groups || []) {
-      if (have.has(src.id)) continue;
-      have.add(src.id);
-      const g = groupIn(groupOut(src));
-      g.ids = {};
-      for (const k in src.ids || {}) g.ids[k] = to(src.ids[k]);
-      for (const rid of Object.keys(g.roster)) if (ids[rid] && ids[rid] !== rid && !g.ids[rid]) g.ids[rid] = ids[rid];
-      if (g.me) g.me = to(g.me);
-      g.dirtyPlayers = g.dirtyPlayers.map(to);
-      g.lastPlayers = null; g.lastGames = null;
-      d.groups.push(g);
-      r.newGroups++;
-    }
+    // Los grupos no se mezclan: llevan la identidad de quien hizo la copia (para recuperarlos, «Sustituir todo»)
+    r.skippedGroups = (inc.groups || []).filter((g) => !myGroups.has(g.id)).length;
     r.data = d;
     return r;
   }
@@ -640,7 +660,7 @@
     suitName, defaultRules, normRules, normGame, copy, factor, maxCards, sequence, newGame, current, regularCount,
     savedCount, savedRegular, dealer, plays, players, res, stepSimple, stepFull, entered, hit, pointsR, points,
     total, totalAll, af, problems, canSave, save, standings, leaders, allSaved, needsTiebreak, tieAtEnd,
-    ensureTiebreak, setTieRule, finished, winners, winShare, snap, applySnap, sameSnap, original, commitEdit,
+    ensureTiebreak, fixTiebreak, setTieRule, finished, winners, winShare, snap, applySnap, sameSnap, original, commitEdit,
     canUndo, undo, edited, editedPlayers, counts, withAll, stats, statsAll, derived, clean, buildBackup, parseBackup,
     norm, suggest, merge, remapGame,
   };

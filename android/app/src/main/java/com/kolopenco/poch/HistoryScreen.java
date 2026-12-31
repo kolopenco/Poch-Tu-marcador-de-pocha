@@ -352,7 +352,7 @@ class HistoryDetail extends Screen {
         hs.post(() -> hs.scrollTo(Math.max(0, dp(43) * roundSel - dp(120)), 0));
 
         Round r = g.rounds.get(roundSel);
-        String head = r.tiebreak ? "Desempate · 1 carta" : "Ronda " + (roundSel + 1) + " · " + Ui.plural(r.cards, "carta", "cartas");
+        String head = r.tiebreak ? "Desempate · 1 carta · no suma puntos" : "Ronda " + (roundSel + 1) + " · " + Ui.plural(r.cards, "carta", "cartas");
         TextView ht = Ui.tv(head, 16.5f, Theme.TEXT, Theme.SEMI);
         ht.setGravity(Gravity.CENTER);
         ht.setPadding(0, dp(12), 0, dp(4));
@@ -373,7 +373,7 @@ class HistoryDetail extends Screen {
         java.util.Set<String> changed = Engine.editedPlayers(g, r);
         for (String p : g.order) {
             table.addView(Ui.divider());
-            Integer pts = Engine.points(g, r, p);
+            Integer pts = r.tiebreak ? null : Engine.points(g, r, p);
             Res x = r.res.get(p);
             String res = !r.plays(p) ? "No juega" : GameScreen.readText(g, x).replace("Pedidas: ", "P ").replace(" · Hechas: ", " · H ");
             boolean yel = changed.contains(p);
@@ -386,15 +386,14 @@ class HistoryDetail extends Screen {
         LinearLayout acts = Ui.h();
         acts.addView(Ui.iconTextButton(Ico.EDIT, "Editar ronda", Theme.YELLOW, () -> {
             GameScreen gs = new GameScreen(a, g, true, roundSel);
-            gs.editing = true;
-            gs.editSnap = r.snap();
+            gs.draft();
             a.push(gs);
         }), lp(0, WC, 1));
         if (Engine.canUndo(r)) {
             LinearLayout.LayoutParams p = lp(0, WC, 1);
             p.leftMargin = dp(10);
             acts.addView(Ui.iconTextButton(Ico.UNDO, "Deshacer", Theme.TEXT2, () -> {
-                Engine.undo(g, r, System.currentTimeMillis());
+                Engine.undo(g, g.rounds.get(roundSel), System.currentTimeMillis());
                 st.saveGame(g);
                 if (!Model.ACTIVE.equals(g.status)) Sync.changed(a, g);
                 a.toast("Corrección deshecha");

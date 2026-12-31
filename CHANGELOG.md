@@ -1,5 +1,29 @@
 # Novedades
 
+## 1.2.5 (Android) · 1.2.7 (web)
+**Tus datos**
+- Restaurar una copia antigua ya no hace desaparecer partidas del grupo: se vuelve a bajar todo.
+- Las correcciones se hacen en un borrador: si sales sin guardar no cambia nada, y si llega algo del grupo mientras corriges, tu corrección no se pierde.
+- Web: se puede tener abierta en dos pestañas sin que una borre lo de la otra. Si los datos guardados estuvieran dañados, se apartan y se avisa.
+
+**Grupos**
+- Si dos personas corrigen la misma partida, se queda la corrección más reciente en todos los móviles.
+- Una corrección hecha mientras la partida se estaba subiendo ya llega a los demás.
+- El nombre del grupo y la invitación nueva llegan a todos los miembros.
+- Mezclar la copia de otra persona ya no te mete en sus grupos con su identidad. Para recuperar un grupo propio: «Sustituir todo».
+- Dos móviles con la misma identidad ya ven las correcciones del otro.
+- Si te quitan de un grupo, la app te avisa, y puedes volver a entrar con una invitación nueva sin perder lo que faltaba por subir.
+- Avisos más claros: si no hay conexión al cerrar una partida, y qué pierde el creador si sale del grupo.
+
+**Desempates**
+- La ronda de desempate decide quién queda delante entre los empatados, pero ya no suma puntos. Afecta también a las partidas antiguas con desempate.
+- Si corriges una ronda y deja de haber empate, el desempate pendiente desaparece.
+
+**Pantallas**
+- iPhone y web: con mala cobertura la app se abre en unos 3 segundos con lo que tiene guardado.
+- Web: las novedades del grupo ya no cierran la ventana que tengas abierta.
+- Con muchos jugadores, botones − y + algo más grandes. En pantallas muy estrechas ya no se corta «Resumen».
+
 ## 1.2.4 (Android) · 1.2.6 (web)
 - Arreglado: si Google fallaba un momento (un error del servidor, no la falta de conexión), el móvil creaba otra identidad en el grupo; el creador podía perder su papel y aparecían móviles repetidos. Ahora espera y lo vuelve a intentar con la misma.
 - Web: una partida cerrada justo mientras se estaba subiendo otra al grupo podía quedarse sin subir. Ahora se sube en la siguiente sincronización.

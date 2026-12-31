@@ -2,13 +2,13 @@
 (function () {
   'use strict';
   const P = window.P, E = window.Engine, h = P.h, st = P.st;
-  P.VERSION = '1.2.6';
+  P.VERSION = '1.2.7';
 
   const TABS = [['Partida', 'trophy'], ['Historial', 'list'], ['Jugadores', 'people'], ['Estadísticas', 'chart'], ['Ajustes', 'gear']];
   let tab = 0, shown = null;
   const stacks = [];
   const navBtns = [];
-  let content, live, liveText, upd;
+  let content, live, liveText, upd, waiting = 0;
 
   P.tab = () => tab;
   P.standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -25,6 +25,7 @@
 
   function show() {
     P.closeAll();
+    waiting = 0;
     if (shown) { if (shown.scrollEl) shown.scrollY = shown.scrollEl.scrollTop; if (shown.leave) shown.leave(); }
     const top = stacks[tab][stacks[tab].length - 1];
     top.scrollEl = null;
@@ -34,6 +35,15 @@
     P.updateChrome();
   }
   P.refresh = show;
+  /** Redibuja cuando llegan datos solos (del grupo o de otra pestaña), sin cerrar ventanas ni borrar lo que se escribe. */
+  P.refreshIfIdle = (any) => {
+    const top = stacks[tab] && stacks[tab][stacks[tab].length - 1], f = document.activeElement;
+    if (!top) return;
+    if (P.hasOverlay() || top.editing || (f && content.contains(f) && /^(INPUT|TEXTAREA)$/.test(f.tagName))) { waiting = Math.max(waiting, any ? 2 : 1); return; }
+    waiting = 0;
+    if (any || top.live) show(); else P.updateChrome();
+  };
+  P.onIdle = () => { if (waiting) P.refreshIfIdle(waiting === 2); };
   P.push = (s) => { stacks[tab].push(s); history.pushState({ d: depth() }, ''); show(); };
   P.pop = () => { if (stacks[tab].length > 1) { stacks[tab].pop(); show(); } };
   P.popToRoot = (t) => { stacks[t].length = 1; };
@@ -139,6 +149,7 @@
     setTimeout(() => P.checkUpdate(false), 2500);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
+      if (P.catchUp()) P.refreshIfIdle(true);
       if (Date.now() - lastCheck > 60000) P.checkUpdate(false);
       P.syncQuiet(false).catch(() => {});
     });
@@ -156,6 +167,9 @@
     };
     checkInvite();
     window.addEventListener('hashchange', checkInvite);
+    document.addEventListener('focusout', () => setTimeout(P.onIdle, 0));
+    if (P.damaged) P.dialog('No se han podido leer tus datos', 'Los datos guardados en este móvil están dañados. No se han borrado: los he guardado aparte.\n\nGuárdalos también en un archivo por si se pueden recuperar. Si tienes una copia de seguridad, impórtala en Ajustes › Copias de seguridad.', null,
+      [{ label: 'Entendido' }, { label: 'Guardar archivo', style: 'main', run: P.saveDamaged }]);
     // Al abrir la app se bajan las novedades de los grupos
     setTimeout(() => { P.syncQuiet(false).catch(() => {}); }, 400);
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

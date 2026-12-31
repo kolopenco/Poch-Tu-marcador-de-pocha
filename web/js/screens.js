@@ -49,7 +49,7 @@
   };
 
   P.History = function () {
-    const S = { filter: 0 };
+    const S = { filter: 0, live: true };
     S.build = () => {
       const root = h('div', { class: 'screen' });
       root.appendChild(P.header(P.icon('list', '#fff', 26), 'Historial'));
@@ -74,7 +74,7 @@
   };
 
   P.HistoryDetail = function (id) {
-    const S = { tab: 0, round: -1 };
+    const S = { tab: 0, round: -1, live: true };
     S.build = () => {
       const g = P.game(id);
       const root = h('div', { class: 'screen' });
@@ -115,9 +115,9 @@
       groupBox(g, body);
       body.appendChild(h('div', { class: 'row', style: { marginTop: '10px' } },
         h('div', { class: 'grow' }, P.secondary('Revisar rondas', '#FFC83A', () => P.push(P.GameScreen(g, true, 0)), 'edit')),
-        h('div', null, P.secondary('Eliminar', '#FF6A5C', () => P.confirm('Eliminar partida', 'Se borrará del historial y dejará de contar en las estadísticas. No se puede deshacer.', 'Eliminar', true, () => {
+        h('div', null, P.secondary('Eliminar', '#FF6A5C', () => P.confirm('Eliminar partida', 'Se borrará del historial y dejará de contar en las estadísticas.' + (g.group && P.groupById(g.group) ? ' También se borrará en los móviles del grupo.' : '') + ' No se puede deshacer.', 'Eliminar', true, () => {
           P.markDeleted(g);
-          st.games = st.games.filter((x) => x !== g); P.save(); P.pop(); P.toast('Partida eliminada');
+          st.games = st.games.filter((x) => x.id !== g.id); P.save(); P.pop(); P.toast('Partida eliminada');
           P.syncQuiet(false);
         }), 'trash'))));
     }
@@ -133,7 +133,7 @@
         return;
       }
       const go = (grp2) => P.confirm('Compartir con «' + grp2.name + '»', 'La partida se subirá al grupo y la verán todos. Si otra persona ya apuntó esta misma partida, saldrá dos veces (podéis borrar una).', 'Compartir', false, async () => {
-        try { await P.shareGames(grp2, [g]); P.refresh(); P.toast('Partida compartida con el grupo'); }
+        try { await P.shareGames(grp2, [g]); P.refreshIfIdle(); P.toast('Partida compartida con el grupo'); }
         catch (e) { P.refresh(); P.info('No se pudo subir', P.syncError(e) + '\n\nSe volverá a intentar al sincronizar.'); }
       });
       body.appendChild(h('div', { style: { marginTop: '12px' } }, P.secondary('Compartir con el grupo', '#4AA0FF',
@@ -155,7 +155,7 @@
       setTimeout(() => { circ.scrollLeft = Math.max(0, 43 * S.round - 120); }, 0);
       const r = g.rounds[S.round];
       body.appendChild(h('div', { style: { textAlign: 'center', fontSize: '16.5px', fontWeight: '600', margin: '12px 0 4px' } },
-        r.tiebreak ? 'Desempate · 1 carta' : 'Ronda ' + (S.round + 1) + ' · ' + P.plural(r.cards, 'carta', 'cartas')));
+        r.tiebreak ? 'Desempate · 1 carta · no suma puntos' : 'Ronda ' + (S.round + 1) + ' · ' + P.plural(r.cards, 'carta', 'cartas')));
       const extras = ['Reparte ' + g.names[E.dealer(g, S.round)]];
       if (r.mult) extras.push(E.suitName(r.mult) + ' ×' + E.factor(g.rules, r.mult));
       if (r.auction) extras.push(r.winner ? 'Subasta: ' + g.names[r.winner] : 'Subastada');
@@ -164,7 +164,7 @@
       t.appendChild(h('div', { class: 'tr h' }, h('div', { style: { flex: '1.15' } }, 'Jugador'), h('div', { style: { flex: '1.35' } }, 'Resultado'), h('div', { class: 'c', style: { flex: '.65' } }, 'Puntos'), h('div', { class: 'c', style: { flex: '.7' } }, 'Total')));
       const changed = E.editedPlayers(g, r);
       for (const p of g.order) {
-        const pts = E.points(g, r, p), yel = changed.has(p);
+        const pts = r.tiebreak ? null : E.points(g, r, p), yel = changed.has(p);
         const res = !E.plays(r, p) ? 'No juega' : P.readText(g, r.res[p]).replace('Pedidas: ', 'P ').replace(' · Hechas: ', ' · H ');
         t.appendChild(h('div', { class: 'tr', style: yel ? { background: 'rgba(255,200,58,.08)', borderRadius: '8px' } : null },
           h('div', { class: 'row ell', style: { flex: '1.15', gap: '7px' } }, P.dot(g.colors[p], 11), h('span', { class: 'ell', style: { fontWeight: '500' } }, g.names[p])),
@@ -175,7 +175,7 @@
       body.appendChild(t);
       const acts = h('div', { class: 'row', style: { marginTop: '12px' } },
         h('div', { class: 'grow' }, P.secondary('Editar ronda', '#FFC83A', () => P.push(P.GameScreen(g, true, S.round, true)), 'edit')));
-      if (E.canUndo(r)) acts.appendChild(h('div', { class: 'grow' }, P.secondary('Deshacer', '#B4BFD2', () => { E.undo(g, r, Date.now()); P.save(); P.markGame(g); P.syncQuiet(true); P.toast('Corrección deshecha'); P.refresh(); }, 'undo')));
+      if (E.canUndo(r)) acts.appendChild(h('div', { class: 'grow' }, P.secondary('Deshacer', '#B4BFD2', () => { E.undo(g, g.rounds[S.round], Date.now()); P.save(); P.markGame(g); P.syncQuiet(true); P.toast('Corrección deshecha'); P.refresh(); }, 'undo')));
       body.appendChild(acts);
       if ((r.revs || []).length) {
         body.appendChild(P.section('Correcciones de esta ronda'));
@@ -250,7 +250,7 @@
   const winsText = (s) => P.plural(s.games, 'partida', 'partidas') + ' · ' + P.fmt1(s.wins) + (s.wins === 1 ? ' victoria' : ' victorias');
 
   P.Players = function () {
-    const S = { q: '' };
+    const S = { q: '', live: true };
     S.build = () => {
       const root = h('div', { class: 'screen' });
       const add = h('button', { 'aria-label': 'Añadir jugador', style: { width: '40px', height: '40px', borderRadius: '20px', background: 'var(--grad)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginRight: '6px' }, onclick: () => editPlayer(null) }, P.icon('plus', '#fff', 22));
@@ -314,7 +314,7 @@
   }
 
   function PlayerDetail(pid) {
-    const S = { with: [] };
+    const S = { with: [], live: true };
     S.build = () => {
       const p = P.player(pid);
       const root = h('div', { class: 'screen' });
@@ -391,7 +391,7 @@
 
   const NOG = '__none';
   P.Stats = function () {
-    const S = { section: 0, sort: -1, mode: st.statsSel.length ? 1 : 0 };
+    const S = { live: true, section: 0, sort: -1, mode: st.statsSel.length ? 1 : 0 };
     const D = E.derived;
     const cols = () => S.section === 0 ? [
       ['Vict.', 1, false, (s) => s.wins], ['Part.', 0, false, (s) => s.games], ['Pos.', 1, true, D.posAvg], ['Media', 0, false, D.pointsAvg], ['% Ac.', 2, false, D.hitPct],
@@ -536,7 +536,7 @@
   const badge = (icon, color) => h('span', { style: { width: '40px', height: '40px', borderRadius: '11px', background: color + '29', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: '0' } }, P.icon(icon, color, 22));
 
   P.Settings = function () {
-    const S = {};
+    const S = { live: true };
     S.build = () => {
       const root = h('div', { class: 'screen' });
       root.appendChild(P.header(P.icon('gear', '#fff', 26), 'Ajustes'));
@@ -667,6 +667,17 @@
 
   // ------------------------------------------------------------------ copias de seguridad
 
+  function saveFile(name, txt, title, shared, downloaded) {
+    const file = new File([txt], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title }).then(shared).catch(() => {});
+    else {
+      const a = h('a', { href: URL.createObjectURL(file), download: name });
+      document.body.appendChild(a); a.click(); a.remove();
+      downloaded();
+    }
+  }
+  P.saveDamaged = () => saveFile('poch-datos-danados.json', P.damagedData() || '', 'Datos de Poch!', () => {}, () => P.toast('Archivo descargado'));
+
   function Backup() {
     const S = {};
     S.build = () => {
@@ -695,6 +706,11 @@
           'Antes de la última importación (' + P.dateTime(st.prevTime) + ') se guardaron tus datos de entonces. Puedes recuperarlos si la copia no era la buena.'),
         h('div', { style: { height: '10px' } }), P.secondary('Recuperar datos anteriores', '#FFC83A', restorePrev, 'undo')));
       }
+      if (P.damagedData()) {
+        body.appendChild(P.section('Datos dañados'));
+        body.appendChild(h('div', { class: 'card' }, h('div', { class: 'text2', style: { fontSize: '13.5px', lineHeight: '1.45' } }, 'La app encontró datos que no podía leer y los guardó aparte. Puedes sacarlos en un archivo para intentar recuperarlos.'),
+          h('div', { style: { height: '10px' } }), P.secondary('Guardar datos dañados', '#FFC83A', P.saveDamaged, 'download')));
+      }
       S.scrollEl = h('div', { class: 'scroll' }, body);
       root.appendChild(S.scrollEl);
       return root;
@@ -704,16 +720,8 @@
       const d = new Date();
       const name = 'poch-copia-' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + '.json';
       const txt = JSON.stringify(E.buildBackup(P.snapshot(), 'web ' + P.VERSION, Date.now()), null, 1);
-      const file = new File([txt], name, { type: 'application/json' });
       const done = () => { st.lastBackup = Date.now(); P.save(); P.refresh(); };
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        navigator.share({ files: [file], title: 'Copia de Poch!' }).then(() => { done(); P.toast('Copia exportada'); }).catch(() => {});
-      } else {
-        const a = h('a', { href: URL.createObjectURL(file), download: name });
-        document.body.appendChild(a); a.click(); a.remove();
-        done();
-        P.toast('Copia descargada: ' + name);
-      }
+      saveFile(name, txt, 'Copia de Poch!', () => { done(); P.toast('Copia exportada'); }, () => { done(); P.toast('Copia descargada: ' + name); });
     }
 
     function confirmImport(d) {
@@ -762,6 +770,7 @@
           mine ? P.dot(mine.color, 18) : null, P.icon('chevD', 'var(--text2)', 20)));
       }
       if (!inc.players.length) body.appendChild(h('div', { class: 'muted' }, 'La copia no tiene jugadores.'));
+      if ((inc.groups || []).some((g) => !P.groupById(g.id))) body.appendChild(P.note('Los grupos de juego de la copia no se mezclan: para entrar en un grupo usa su invitación. Si la copia es tuya y quieres recuperar el grupo, usa «Sustituir todo».'));
       S.scrollEl = h('div', { class: 'scroll' }, body);
       root.append(S.scrollEl, h('div', { class: 'foot' }, P.primary('Mezclar', doMerge)));
       return root;
@@ -793,7 +802,6 @@
       if (r.skippedActive) m += '\n• ' + P.plural(r.skippedActive, 'partida en curso no importada', 'partidas en curso no importadas');
       m += '\n• ' + P.plural(r.newPlayers, 'jugador nuevo', 'jugadores nuevos') + ', ' + r.mergedPlayers + ' unidos con los tuyos';
       if (r.newProfiles) m += '\n• ' + P.plural(r.newProfiles, 'perfil de reglas nuevo', 'perfiles de reglas nuevos');
-      if (r.newGroups) m += '\n• ' + P.plural(r.newGroups, 'grupo de juego', 'grupos de juego');
       m += ok ? '\n\nSi algo no te convence, en Copias de seguridad puedes «Recuperar datos anteriores».' : '\n\nLa comprobación final no coincide del todo. Si ves algo raro, usa «Recuperar datos anteriores».';
       P.info('Copia mezclada', m);
     }

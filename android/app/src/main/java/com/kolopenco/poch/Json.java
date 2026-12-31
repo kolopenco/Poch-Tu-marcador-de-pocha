@@ -307,6 +307,11 @@ final class Json {
         return g;
     }
 
+    /** Copia independiente de la partida (borrador para corregir). */
+    static Game copy(Game g) {
+        try { return game(new JSONObject(game(g).toString())); } catch (JSONException e) { throw new RuntimeException(e); }
+    }
+
     static JSONArray games(List<Game> gs) throws JSONException {
         JSONArray a = new JSONArray();
         for (Game g : gs) a.put(game(g));
@@ -344,6 +349,7 @@ final class Json {
         o.put("lastSync", g.lastSync);
         if (g.meName != null) o.put("meName", g.meName);
         o.put("memberV", g.memberV);
+        if (g.removed) o.put("removed", true);
         return o;
     }
 
@@ -366,6 +372,7 @@ final class Json {
         g.lastSync = o.optLong("lastSync", 0);
         g.meName = o.has("meName") ? o.optString("meName") : null;
         g.memberV = o.optInt("memberV", 0);
+        g.removed = o.optBoolean("removed", false);
         return g;
     }
 

@@ -174,15 +174,18 @@
 
   /** review = revisión de una partida cerrada desde el historial. */
   function GameScreen(g, review, startIdx, startEditing) {
-    const S = { g, review, vi: startIdx || 0, editing: false, editSnap: null };
+    // Las correcciones se hacen sobre un borrador («g» pasa a ser una copia): hasta «Guardar cambios» no se toca la partida
+    const id = g.id, S = { gid: id, review, live: !!review, vi: startIdx || 0, editing: false };
+    const real = () => P.game(id) || g;
     let strip, label, mults, banner, cardsBox, footer, cards = [], ro;
 
     const maxSel = () => review ? Math.max(0, E.savedCount(g) - 1) : Math.max(0, Math.min(E.current(g), g.rounds.length - 1));
     const rd = () => g.rounds[S.vi];
     const editable = () => S.editing || (!review && !rd().saved && S.vi === E.current(g));
-    if (startEditing) { S.editing = true; S.editSnap = E.snap(g.rounds[S.vi]); }
+    if (startEditing) { S.editing = true; g = E.copy(real()); }
 
     S.build = () => {
+      if (!S.editing) g = real();
       S.vi = Math.max(0, Math.min(S.vi, maxSel()));
       const root = h('div', { class: 'screen' });
       if (!review) {
@@ -222,8 +225,9 @@
       const n = cards.length, full = g.mode === E.FULL;
       const gap = n <= 4 ? 10 : n <= 6 ? 8 : 6;
       const avail = cardsBox.clientHeight - 4;
-      const per = (avail - gap * (n - 1)) / n;
-      cardH = Math.max(full ? 70 : 62, Math.min(full ? 150 : 140, per));
+      const per = (avail - gap * (n - 1)) / n, min = full ? 70 : 62;
+      // Si no caben ni al mínimo hay que desplazarse igual: mejor con botones cómodos
+      cardH = per < min ? (full ? 84 : 76) : Math.min(full ? 150 : 140, per);
       cardK = Math.max(0.7, Math.min(1.6, cardH / (full ? 92 : 84)));
       cards.forEach((c, i) => { c.el.style.height = cardH + 'px'; c.el.style.marginBottom = (i < n - 1 ? gap : 0) + 'px'; });
     }
@@ -241,7 +245,7 @@
       renderMults();
       if (r.tiebreak) {
         banner.style.display = 'flex';
-        banner.replaceChildren(P.icon('crown', '#F2B41F', 19), 'Desempate: ' + P.joinNames(E.players(g, r).map((p) => g.names[p])));
+        banner.replaceChildren(P.icon('crown', '#F2B41F', 19), 'Desempate: ' + P.joinNames(E.players(g, r).map((p) => g.names[p])) + ' · no suma puntos');
       } else if (r.auction) {
         banner.style.display = 'flex';
         banner.replaceChildren(P.icon('gavel', null, 19), editable() ? 'Ronda subastada · el ganador elige triunfo'
@@ -275,7 +279,7 @@
         const x = r.res && r.res[p];
         const af = E.af(g, S.vi, p);
         cards[i].render({
-          k: cardK, height: cardH, name: g.names[p], color: g.colors[p], score: E.total(g, S.vi, p), delta: E.points(g, r, p),
+          k: cardK, height: cardH, name: g.names[p], color: g.colors[p], score: E.total(g, S.vi, p), delta: r.tiebreak ? null : E.points(g, r, p),
           hits: af[0], misses: af[1], dealer: p === dealer, full, auction: r.auction, won: p === r.winner,
           v: x && x.v, bid: x && x.b, made: x && x.m, out: !E.plays(r, p), editable: ed,
           yellow: !S.editing && changed.has(p), readText: readText(g, x),
@@ -369,13 +373,18 @@
           { label: 'Desempatar', style: 'main', run: () => { E.setTieRule(g, E.TIE_BREAK); P.save(); S.vi = Math.min(E.current(g), g.rounds.length - 1); render(); P.updateChrome(); } },
         ]);
     }
-    function startEdit() { S.editing = true; S.editSnap = E.snap(rd()); render(); }
-    function cancelEdit() { E.applySnap(rd(), S.editSnap); S.editing = false; render(); }
+    function startEdit() { g = E.copy(real()); S.editing = true; render(); }
+    function cancelEdit() { S.editing = false; g = real(); render(); }
     function commitEdit() {
       const r = rd();
       if (!E.canSave(g, r)) return;
+      const now = P.game(id), rn = now && now.rounds[S.vi];
       S.editing = false;
-      if (E.commitEdit(g, r, S.editSnap, Date.now())) {
+      if (!rn) { P.toast('Esta partida ya no existe'); if (review) P.pop(); else P.refresh(); return; }
+      const before = E.snap(rn);
+      E.applySnap(rn, E.snap(r));
+      g = now;
+      if (E.commitEdit(g, rn, before, Date.now())) {
         P.save(); P.toast('Ronda corregida · totales recalculados');
         if (g.status !== E.ACTIVE) { P.markGame(g); P.syncQuiet(true); }
       }
@@ -418,7 +427,7 @@
     }
     function discard() {
       P.confirm('Descartar partida', 'Se borrará la partida en curso con todas sus rondas. No contará en el historial ni en las estadísticas.', 'Descartar', true, () => {
-        st.games = st.games.filter((x) => x !== g);
+        st.games = st.games.filter((x) => x.id !== id);
         st.activeGame = null;
         P.save();
         P.popToRoot(0);
@@ -426,18 +435,17 @@
         P.toast('Partida descartada');
       });
     }
-    S.game = g;
     return S;
   }
   P.GameScreen = GameScreen;
 
   /** Raíz de la pestaña Partida: el marcador si hay partida, o la portada si no. */
   P.GameTab = function () {
-    const S = { inner: null, jump: false };
+    const S = { inner: null, jump: false, get live() { return !P.active(); }, get editing() { return !!(S.inner && S.inner.editing); } };
     S.build = () => {
       const g = P.active();
       if (g) {
-        if (!S.inner || S.inner.game !== g) S.inner = GameScreen(g, false, E.current(g));
+        if (!S.inner || S.inner.gid !== g.id) S.inner = GameScreen(g, false, E.current(g));
         else if (!S.inner.editing) S.inner.vi = S.jump ? Math.min(E.current(g), g.rounds.length - 1) : Math.min(S.inner.vi, g.rounds.length - 1);
         S.jump = false;
         return S.inner.build();
@@ -487,7 +495,7 @@
       }, h('div', { class: 'medal', style: medal ? { background: `linear-gradient(${P.mix(parseInt('ff' + medal.slice(1), 16) | 0, 0.3)}, ${medal})` } : null }, String(r.pos)),
       P.dot(g.colors[r.pid], 12),
       h('div', { style: { flex: '1', minWidth: '0' } }, h('div', { class: 'ell', style: { fontSize: '16.5px', fontWeight: '600' } }, g.names[r.pid]),
-        h('div', { class: 'ell text2', style: { fontSize: '12.5px', marginTop: '3px' } }, P.plural(af[0], 'acierto', 'aciertos') + ' · ' + P.plural(af[1], 'fallo', 'fallos'))),
+        h('div', { class: 'ell text2', style: { fontSize: '12.5px', marginTop: '3px' } }, P.plural(af[0], 'acierto', 'aciertos') + ' · ' + P.plural(af[1], 'fallo', 'fallos') + (r.tb && r.pos === 1 && !early ? ' · gana el desempate' : ''))),
       h('div', { class: 'pts' }, P.num(r.total))));
     }
     return box;

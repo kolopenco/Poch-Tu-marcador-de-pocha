@@ -56,6 +56,8 @@ final class Model {
         String meName;
         /** 2 = el nombre de este móvil ya está bien apuntado en el grupo. */
         int memberV;
+        /** El grupo ya no deja entrar a este móvil (el creador lo ha quitado). */
+        boolean removed;
     }
 
     static final class Rules {
@@ -209,6 +211,13 @@ final class Model {
         String group;
         /** Última modificación (para sincronizar). */
         long updated;
+
+        /** Copia aquí el contenido de otra: lo que esté abierto en pantalla no se queda con una versión vieja. */
+        void set(Game o) {
+            id = o.id; status = o.status; created = o.created; ended = o.ended; mode = o.mode;
+            order = o.order; names = o.names; colors = o.colors; rules = o.rules; rounds = o.rounds;
+            closed = o.closed; group = o.group; updated = o.updated;
+        }
 
         int n() { return order.size(); }
 

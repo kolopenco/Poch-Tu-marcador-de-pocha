@@ -251,6 +251,52 @@ public class EngineTest {
         assertEquals(1, Engine.stats(Arrays.asList(g), "p2").lasts);
     }
 
+    /** Partida de rondas a una carta; cada fila son los valores de p0, p1, p2… */
+    static Game small(int[][] rounds) {
+        Rules r = new Rules();
+        r.seqType = "custom"; r.auctionMax = false; r.tie = Model.TIE_BREAK;
+        StringBuilder q = new StringBuilder();
+        for (int[] x : rounds) q.append("1,");
+        r.customSeq = q.toString();
+        java.util.List<String> order = new java.util.ArrayList<>();
+        java.util.Map<String, String> names = new java.util.HashMap<>();
+        for (int i = 0; i < rounds[0].length; i++) { order.add("p" + i); names.put("p" + i, "J" + i); }
+        Game g = Engine.newGame("t", r, Model.SIMPLE, order, names, new java.util.HashMap<>(), 1);
+        for (int k = 0; k < rounds.length; k++) {
+            for (int i = 0; i < order.size(); i++) g.rounds.get(k).r(order.get(i)).v = rounds[k][i];
+            Engine.save(g, g.rounds.get(k), 1);
+        }
+        return g;
+    }
+
+    static String table(Game g) {
+        StringBuilder s = new StringBuilder();
+        for (Engine.Rank r : Engine.standings(g)) s.append(r.pid).append('/').append(r.pos).append(':').append(r.total).append(' ');
+        return s.toString().trim();
+    }
+
+    @Test public void desempateOrdenaPeroNoSuma() {
+        Game g = small(new int[][]{{1, -1, 0}, {-1, 1, 0}, {0, 0, -1}});
+        Round t = g.rounds.get(3);
+        t.r("p0").v = -1; t.r("p1").v = 1;
+        Engine.save(g, t, 2);
+        assertEquals("p1/1:20 p0/2:20 p2/3:15", table(g));
+        assertTrue(Engine.finished(g));
+    }
+
+    @Test public void corregirQuitaElDesempateQueSobra() {
+        Game g = small(new int[][]{{1, -1, 0}, {-1, 1, 0}, {0, 0, -1}});
+        assertEquals(4, g.rounds.size());
+        Round r = g.rounds.get(0);
+        Model.Snap b = r.snap();
+        r.r("p0").v = 0;
+        Engine.commitEdit(g, r, b, 5);
+        assertEquals(3, g.rounds.size());
+        assertEquals(Arrays.asList("p1"), Engine.leaders(g));
+        Engine.undo(g, r, 6);
+        assertEquals(4, g.rounds.size());
+    }
+
     @Test public void desempate() {
         Game g = playAll(3, Model.TIE_BREAK, new int[]{1, 1, -1});
         Round last = g.rounds.get(g.rounds.size() - 1);

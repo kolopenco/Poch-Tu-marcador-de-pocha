@@ -130,18 +130,13 @@ public class BackupTest {
         // Copia antigua: sin grupos (null), para no borrar los que ya hay al sustituir
         Backup.Data old = new Backup.Data();
         assertTrue(Backup.parse(Backup.build(old, "t", 1).toString()).groups == null);
-        // Mezclar: el jugador «a» de la copia se une con mi «m»; el grupo entra traducido
+        // Mezclar no trae grupos: llevan la identidad de quien hizo la copia
         Backup.Data mine = new Backup.Data();
         mine.players.add(pl("m", "Ana"));
         java.util.Map<String, String> map = new java.util.HashMap<>();
         map.put("a", "m");
         Backup.MergeResult r = Backup.merge(mine, back, map);
-        assertEquals(1, r.newGroups);
-        Model.Group mg = r.data.groups.get(0);
-        assertEquals("m", mg.me);
-        assertEquals("m", mg.ids.get("remB"));
-        assertTrue(mg.lastGames == null && mg.owner);
-        // Si ya tengo el grupo, no se duplica
-        assertEquals(0, Backup.merge(r.data, back, map).newGroups);
+        assertEquals(1, r.skippedGroups);
+        assertEquals(0, r.data.groups.size());
     }
 }

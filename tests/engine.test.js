@@ -207,12 +207,56 @@ test('grupos en la copia (formato Android)', () => {
   const out = E.buildBackup(d, 'x', 1);
   assert.deepStrictEqual(out.groups[0].roster, ['remB', 'x']);
   assert.strictEqual(E.parseBackup(JSON.stringify(E.buildBackup({ players: [], profiles: [], games: [] }, 'x', 1))).groups, null);
+  // Mezclar no trae grupos (llevan la identidad de quien hizo la copia) ni deja partidas apuntando a un grupo ajeno
+  const g1 = game(3, E.SIMPLE); g1.group = 'G1'; g1.status = E.COMPLETED; d.games.push(g1);
   const r = E.merge({ players: [{ id: 'm', name: 'Ana', color: 1 }], profiles: [], defaultProfile: '', games: [], statsSel: [], groups: [] }, d, { a: 'm' });
-  assert.strictEqual(r.newGroups, 1);
-  assert.strictEqual(r.data.groups[0].me, 'm');
-  assert.strictEqual(r.data.groups[0].ids.remB, 'm');
-  assert.strictEqual(r.data.groups[0].lastGames, null);
-  assert.strictEqual(E.merge(r.data, d, { a: 'm' }).newGroups, 0);
+  assert.strictEqual(r.data.groups.length, 0);
+  assert.strictEqual(r.skippedGroups, 1);
+  assert.strictEqual(r.data.games[0].group, undefined);
+});
+
+// Partida a una carta con los resultados que se indiquen (rounds: lista de { jugador: valor })
+function small(order, rounds) {
+  const r = E.defaultRules(); r.seqType = 'custom'; r.customSeq = rounds.map(() => 1).join(','); r.auctionMax = false; r.tie = E.TIE_BREAK;
+  const names = {}; order.forEach((p) => { names[p] = p; });
+  const g = E.newGame('t', r, E.SIMPLE, order, names, {}, 1);
+  rounds.forEach((v, i) => { for (const p of order) E.res(g.rounds[i], p).v = v[p]; E.save(g, g.rounds[i], 1); });
+  return g;
+}
+const table = (g) => E.standings(g).map((r) => r.pid + r.pos + ':' + r.total).join(' ');
+
+test('el desempate ordena pero no suma puntos', () => {
+  const g = small(['A', 'B', 'C'], [{ A: 1, B: -1, C: 0 }, { A: -1, B: 1, C: 0 }, { A: 0, B: 0, C: -1 }]);
+  assert.strictEqual(table(g), 'A1:20 B1:20 C3:15');
+  const t = g.rounds[3];
+  assert.ok(t.tiebreak);
+  E.res(t, 'A').v = -1; E.res(t, 'B').v = 1; E.save(g, t, 2);
+  assert.strictEqual(table(g), 'B1:20 A2:20 C3:15');
+  assert.ok(E.finished(g));
+});
+test('desempate a tres: nadie de fuera puede ganarlo', () => {
+  const g = small(['A', 'B', 'C', 'D'], [{ A: 0, B: 0, C: 0, D: -1 }, { A: 0, B: 0, C: 0, D: -1 }, { A: -1, B: -1, C: -1, D: 1 }]);
+  let t = g.rounds[3]; t.mult = 'oros';
+  for (const p of ['A', 'B', 'C']) E.res(t, p).v = -1;
+  E.save(g, t, 2);
+  assert.deepStrictEqual(E.leaders(g), ['A', 'B', 'C']);
+  t = g.rounds[4];
+  assert.deepStrictEqual(t.only, ['A', 'B', 'C']);
+  E.res(t, 'A').v = 0; E.res(t, 'B').v = 1; E.res(t, 'C').v = -1; E.save(g, t, 3);
+  assert.strictEqual(table(g), 'B1:15 A2:15 C3:15 D4:5');
+});
+test('corregir quita el desempate que ya no hace falta, y deshacer lo devuelve', () => {
+  const g = small(['A', 'B', 'C'], [{ A: 1, B: -1, C: 0 }, { A: -1, B: 1, C: 0 }, { A: 0, B: 0, C: -1 }]);
+  assert.strictEqual(g.rounds.length, 4);
+  const b = E.snap(g.rounds[0]);
+  g.rounds[0].res.A.v = 0;
+  E.commitEdit(g, g.rounds[0], b, 5);
+  assert.strictEqual(g.rounds.length, 3);
+  assert.ok(E.finished(g));
+  assert.deepStrictEqual(E.leaders(g), ['B']);
+  E.undo(g, g.rounds[0], 6);
+  assert.strictEqual(g.rounds.length, 4);
+  assert.deepStrictEqual(g.rounds[3].only, ['A', 'B']);
 });
 
 console.log(ok + ' ok, ' + bad + ' fallos');

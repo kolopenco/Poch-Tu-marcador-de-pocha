@@ -74,7 +74,7 @@ final class Sync {
     static void changed(MainActivity a, Game g) {
         if (g.group == null) return;
         Cloud.markGame(host(a), g);
-        quiet(a, false);
+        quiet(a, true);
     }
 
     /** Partidas jugadas sin grupo (de antes de unirse o con «Sin grupo») que se pueden subir. */
@@ -118,18 +118,23 @@ final class Sync {
         AppHost h = host(a);
         List<Group> gs = new ArrayList<>(a.store.groups);
         NET.execute(() -> {
-            int news = 0, upd = 0, players = 0;
-            String error = null;
+            int news = 0, upd = 0, players = 0, up = 0;
+            String error = null, kicked = null;
+            boolean waiting = false;
             for (Group g : gs) {
                 try {
                     Cloud.SyncResult r = Cloud.syncGroup(h, g);
-                    news += r.newGames; upd += r.updatedGames; players += r.players;
+                    news += r.newGames; upd += r.updatedGames; players += r.players; up += r.uploaded;
                 } catch (Exception e) {
-                    if (!(e instanceof Cloud.CloudException && ((Cloud.CloudException) e).offline)) error = g.name + ": " + Cloud.explain(e);
+                    Cloud.CloudException c = e instanceof Cloud.CloudException ? (Cloud.CloudException) e : null;
+                    if (c != null && c.kicked) kicked = g.name;
+                    if (c != null && c.offline) waiting |= !g.pending.isEmpty();
+                    else error = g.name + ": " + Cloud.explain(e);
                 }
             }
-            final int n = news, u = upd, pl = players;
-            final String err = error;
+            final int n = news, u = upd, pl = players, sent = up;
+            final String err = error, out = kicked;
+            final boolean wait = waiting;
             UI.post(() -> {
                 boolean rerun;
                 synchronized (Sync.class) { busy = false; rerun = again; again = false; }
@@ -140,9 +145,12 @@ final class Sync {
                     if (n + u == 0) s.append(Ui.plural(pl, "jugador nuevo", "jugadores nuevos"));
                     a.toast("Grupo: " + s);
                     a.refreshIfIdle();
-                } else if (err != null && announce) {
-                    a.toast("No se pudo sincronizar · " + err);
+                } else if (sent > 0 && announce) {
+                    a.toast("Partida subida al grupo");
                 }
+                if (out != null) a.accessLost(out);
+                else if (err != null && announce) a.toast("No se pudo sincronizar · " + err);
+                else if (wait && announce) a.toast("Sin conexión: se subirá al grupo más tarde");
                 if (rerun) quiet(a, false);
             });
         });

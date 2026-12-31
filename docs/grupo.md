@@ -83,20 +83,22 @@ Al unirse, cada uno **tiene que decir quién es** (elegirse en la lista o escrib
 - Las partidas **sin grupo** (de antes de unirte o jugadas con «Sin grupo») no se suben solas. Para compartirlas: en el **Historial**, abre la partida y pulsa **Compartir con el grupo**; o en el grupo, **Subir mis partidas anteriores** para subirlas todas.
 - Al empezar una partida se elige el **grupo** con el que se compartirá (o «Sin grupo»).
 - Un móvil puede estar en **varios grupos**.
+- Si dos personas corrigen la misma partida, se queda **la corrección más reciente**.
 
 ## Cambiar de móvil o reinstalar
 
 El grupo recuerda a tu móvil por una identidad guardada en la app. Si borras la app sin más, la pierdes (y con ella el papel de creador).
 
 - Haz de vez en cuando **Ajustes › Copias de seguridad › Exportar copia**: incluye tus grupos.
-- En el móvil nuevo, **Importar copia** y vuelves a estar dentro, como el mismo móvil (y como creador, si lo eras).
+- En el móvil nuevo, **Importar copia › Sustituir todo** y vuelves a estar dentro, como el mismo móvil (y como creador, si lo eras).
 - Esa copia funciona como una llave del grupo: guárdala para ti y no se la pases a nadie.
 - Para actualizar Poch!, instala la nueva versión **encima**, sin desinstalar.
 
 ## Seguridad
 
 - La **invitación es la llave** del grupo: no la publiques. Quien la tenga puede entrar.
-- Si alguien que no debe la tiene, en el grupo pulsa **Cambiar la invitación** (la antigua deja de servir) y, si ya entró, **Quitar** su móvil.
+- Si alguien que no debe la tiene: si ya entró, primero pulsa **Quitar** en su móvil y **después** **Cambiar la invitación** (la antigua deja de servir). La nueva llega sola a los demás miembros.
+- Cualquier miembro puede corregir o borrar las partidas del grupo: invita solo a gente de confianza.
 - Lo que se guarda en Firebase: nombres y colores de los jugadores y las partidas. Nada más.
 - Si algún día quieres borrarlo todo, elimina el proyecto desde la consola de Firebase.
 

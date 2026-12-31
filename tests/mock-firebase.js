@@ -8,6 +8,7 @@ const docs = new Map();            // ruta relativa (groups/...) → { fields, u
 const refresh = new Map();         // refreshToken → uid
 let clock = Date.now() * 1000;     // microsegundos, siempre creciente
 const now = () => { clock = Math.max(clock + 1, Date.now() * 1000); return new Date(Math.floor(clock / 1000)).toISOString().replace('Z', String(clock % 1000).padStart(3, '0') + 'Z'); };
+const nz = (t) => String(t).replace(/(\.\d+)?Z$/, (m, f) => (((f || '.') + '000000000').slice(0, 10)) + 'Z');
 const rid = () => Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
 
 function send(res, code, body) {
@@ -84,9 +85,9 @@ http.createServer(async (req, res) => {
       const nf = w.updateMask ? Object.assign({}, exists ? docs.get(path).fields : {}, w.update.fields) : w.update.fields;
       if (!allowed(exists ? 'update' : 'create', path, uid, nf)) return deny(res);
     }
+    const t = now();
     for (const w of writes) {
       const path = rel(w.update.name);
-      const t = now();
       const fields = Object.assign({}, w.updateMask && docs.has(path) ? docs.get(path).fields : {}, w.update.fields);
       for (const tr of w.updateTransforms || []) if (tr.setToServerValue === 'REQUEST_TIME') fields[tr.fieldPath] = { timestampValue: t };
       docs.set(path, { fields, updateTime: t });
@@ -102,7 +103,7 @@ http.createServer(async (req, res) => {
     const since = q.where ? q.where.fieldFilter.value.timestampValue : null;
     const list = [...docs.keys()].filter((k) => k.startsWith(parent + '/' + col + '/') && k.split('/').length === 4)
       .map((k) => ({ k, t: val(docs.get(k).fields.updatedAt) || '' }))
-      .filter((x) => !since || x.t > since).sort((a, b2) => (a.t < b2.t ? -1 : 1));
+      .filter((x) => !since || nz(x.t) > nz(since)).sort((a, b2) => (a.t < b2.t ? -1 : 1));
     if (!list.length) return send(res, 200, [{ readTime: now() }]);
     return send(res, 200, list.map((x) => ({ document: out(x.k), readTime: now() })));
   }

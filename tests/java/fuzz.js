@@ -1,0 +1,9 @@
+const E=require('../../web/js/engine.js');let s=12345;const R=n=>{s=(s*1103515245+12345)&0x7fffffff;return Math.floor(s/65536)%n};
+const out=[];for(let k=0;k<4000;k++){const n=2+R(9),o=[...Array(n)].map((_,i)=>'p'+i),N={},C={};o.forEach(p=>{N[p]='N'+p;C[p]=-1-R(9999)});
+const r=E.defaultRules();r.deck=R(2)?40:48;r.maxCards=1+R(12);r.repeatMax=R(4);r.auctionMax=!!R(4);r.multBase=!R(3);r.forbidSum=!!R(2);r.multOn=[0,1,2,3].map(()=>!!R(2));r.multF=[0,1,2,3].map(()=>2+R(2));r.tie=R(2)?'shared':'tiebreak';if(!R(3)){r.seqType='custom';r.customSeq=[...Array(1+R(5))].map(()=>1+R(15)).join([', ','-',' '][R(3)])}
+const g=E.newGame('g'+k,r,R(2)?'full':'simple',o,N,C,k);const fill=rd=>{for(const p of E.players(g,rd)){if(!R(40))continue;const x=E.res(rd,p);if(g.mode==='full'){x.b=R(rd.cards+1);x.m=R(rd.cards+1)}else x.v=R(2*rd.cards+1)-rd.cards}if(rd.auction&&R(9))rd.winner=o[R(n)];if(R(2))rd.mult=E.SUITS[R(4)]};
+const stop=R(3)?999:R(g.rounds.length);for(let i=0;i<g.rounds.length&&i<stop&&i<40;i++){fill(g.rounds[i]);E.save(g,g.rounds[i],i+1,!!R(2))}
+for(let e=R(4);e>0;e--){const rd=g.rounds[R(g.rounds.length)];if(!rd.saved)continue;const b=E.snap(rd);fill(rd);E.commitEdit(g,rd,b,99);if(R(2))E.undo(g,rd,100)}
+g.status=['active','completed','early'][R(3)];
+const exp={st:E.standings(g).map(r=>r.pid+':'+r.total+':'+r.pos),pr:g.rounds.map(x=>E.problems(g,x)),lead:E.leaders(g),fin:E.finished(g),cur:E.current(g),win:E.winners(g),ed:g.rounds.map(x=>[...E.editedPlayers(g,x)].sort()),ss:o.map(p=>{const s=E.stats([g],p);return [s.games,s.completed,Math.round(s.wins*1000),s.lasts,s.posSum,s.pointsSum,s.rounds,s.hits,s.misses,s.fullRounds,s.bidSum,s.madeSum,s.aucPlayed,s.aucWon,s.aucWonHit].join(',')}),json:E.clean(g)};
+out.push({game:JSON.parse(JSON.stringify(E.clean(g))),exp})}require('fs').writeFileSync('/tmp/fuzz.json',JSON.stringify(out));

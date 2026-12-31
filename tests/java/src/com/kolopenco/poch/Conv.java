@@ -1,0 +1,7 @@
+package com.kolopenco.poch; import com.kolopenco.poch.Model.*; import java.util.*;
+public class Conv { static String sig(Net.Ph h){TreeMap<String,String> m=new TreeMap<>();for(Game g:h.gs.values()){StringBuilder s=new StringBuilder();for(Round r:g.rounds)for(String p:new TreeSet<>(r.res.keySet()))s.append(r.res.get(p).v).append(',');m.put(g.id,s.toString());}return m.toString();}
+ public static void main(String[] a) throws Exception{String M="http://127.0.0.1:"+a[0];Cloud.AUTH=M+"/auth";Cloud.TOKEN=M+"/token";Cloud.FS=M+"/fs";int bad=0;
+ for(int seed=0;seed<25;seed++){Random R=new Random(seed);Net.Ph A=new Net.Ph();for(String n:new String[]{"Mich","Ana","Leo"})A.ps.add(Net.pl(n));Group g=Cloud.createGroup(A,"AIzaTEST-poch","t","P",A.ps.get(0).id);for(Player p:A.ps)g.dirtyPlayers.add(p.id);Cloud.syncGroup(A,g);Net.Ph[] H={A,Net.join(A,g,1),Net.join(A,g,2)};
+  for(int i=0;i<60;i++){Net.Ph h=H[R.nextInt(3)];Group q=h.gr.get(0);List<Game> l=new ArrayList<>(h.gs.values());int k=R.nextInt(10);if(k<2||l.isEmpty())Net.game(h,q);else if(k<6){Game x=l.get(R.nextInt(l.size()));Net.edit(h,x,R.nextInt(3),A.ps.get(R.nextInt(3)).id,-1-R.nextInt(2));}else if(k==6&&R.nextInt(3)==0){Game x=l.get(R.nextInt(l.size()));Cloud.markDeleted(h,x);h.gs.remove(x.id);}else Cloud.syncGroup(h,q);}
+  for(int k=0;k<4;k++)for(Net.Ph h:H)Cloud.syncGroup(h,h.gr.get(0));boolean ok=sig(H[0]).equals(sig(H[1]))&&sig(H[1]).equals(sig(H[2]))&&H[0].gr.get(0).pending.isEmpty();if(!ok){bad++;}}
+ System.out.println("Android: 25 grupos de 3 moviles, 60 acciones al azar; no coinciden: "+bad);}}
